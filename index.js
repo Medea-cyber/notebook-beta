@@ -658,11 +658,32 @@ const GENRE_HINTS = {
       if (!Array.isArray(st.time.timeline)) st.time.timeline = [];
       return st.time.timeline;
   }
+  // Одна и та же сцена, пересказанная другими словами (≥ половины значимых основ слов совпадает)
+  function nnbSameEventText(a, b) {
+      const stems = t => new Set(String(t || '').toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я0-9]+/i).filter(w => w.length >= 4).map(w => w.slice(0, 5)));
+      const A = stems(a), B = stems(b);
+      if (!A.size || !B.size) return false;
+      let common = 0;
+      A.forEach(w => { if (B.has(w)) common++; });
+      return common / Math.min(A.size, B.size) >= 0.5;
+  }
   function addEvent(st, date, text) {
       const list = timeline(st);
-      text = String(text || '').trim();
+      // дата уже стоит в самой записи хроники — «31.03, понедельник:» / «11 апреля, пятница:» в начале текста лишние
+      text = String(text || '').trim()
+          .replace(/^\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\s*,?\s*(?:[а-яё]+\s*)?[:—–-]\s*/i, '')
+          .replace(/^\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s+\d{4})?\s*,?\s*(?:[а-яё]+\s*)?[:—–-]\s*/i, '')
+          .trim()
+          .replace(/^[a-zа-яё]/, ch => ch.toUpperCase());
       if (!text || !date) return false;
       if (list.some(e => e.date === date && e.text.toLowerCase() === text.toLowerCase())) return false;
+      const twin = list.find(e => e.date === date && nnbSameEventText(e.text, text));
+      if (twin) {
+          // та же сцена ещё раз — оставляем одну запись, более подробную
+          if (text.length <= twin.text.length) return false;
+          twin.text = text;
+          return true;
+      }
       list.push({ date, text });
       list.sort((a, b) => a.date.localeCompare(b.date));
       if (list.length > 60) list.splice(0, list.length - 60);
@@ -777,6 +798,43 @@ const GENRE_HINTS = {
       if (lm) out.location = lm[1].trim().replace(/[.,;]\s*$/, '');
       return out;
   }
+  // Модель иногда ставит в шапке поста не тот год (часто — реальный текущий): «12/04/2026» сразу после 11 апреля 2025.
+  // Скачок больше чем на полгода, который с годом истории превращается в обычные «0–60 дней вперёд», — опечатка года.
+  function nnbFixYearSlip(iso, refIso) {
+      if (!iso || !refIso || !/^\d{4}-\d{2}-\d{2}$/.test(iso) || !/^\d{4}-\d{2}-\d{2}$/.test(refIso)) return iso;
+      if (Math.abs(daysBetween(refIso, iso)) <= 200) return iso;
+      const ry = Number(refIso.slice(0, 4));
+      for (const y of [ry, ry + 1]) {
+          const cand = `${String(y).padStart(4, '0')}${iso.slice(4)}`;
+          if (toIso(toDate(cand)) !== cand) continue; // 29 февраля в невисокосный год
+          const d = daysBetween(refIso, cand);
+          if (d >= -3 && d <= 60) return cand;
+      }
+      return iso;
+  }
+  // Уже сохранённый скачок года (до этой правки): дата истории ушла на год вперёд от всей хроники — возвращаем её и всё, что с ней датировано
+  function nnbRepairYearSlip(st) {
+      const t = st?.time;
+      if (!t?.date || !Array.isArray(t.timeline) || !t.timeline.length) return false;
+      const prev = t.timeline.map(e => e?.date).filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d) && daysBetween(d, t.date) > 200).sort().pop();
+      if (!prev) return false;
+      const fixed = nnbFixYearSlip(t.date, prev);
+      if (fixed === t.date) return false;
+      const shift = daysBetween(t.date, fixed);
+      const from = addDays(prev, 1);
+      const move = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= addDays(from, 200)) ? addDays(v, shift) : v;
+      const walk = (o, depth) => {
+          if (!o || typeof o !== 'object' || depth > 6) return;
+          for (const k of Object.keys(o)) {
+              const v = o[k];
+              if (typeof v === 'string') { const nv = move(v); if (nv !== v) o[k] = nv; } else walk(v, depth + 1);
+          }
+      };
+      walk(st, 0);
+      if (t.headerSeen) t.headerSeen.key = '';
+      console.log('[npc_notebook] story year slip repaired:', fixed, '(shift', shift, 'days)');
+      return true;
+  }
   function nnbHeaderMode(st) {
       const hs = st?.time?.headerSeen;
       const len = ctx().chat?.length ?? 0;
@@ -791,7 +849,7 @@ const GENRE_HINTS = {
           if (!m || m.is_system || typeof m.mes !== 'string') continue;
           const h = nnbParseStoryHeader(m.mes);
           if (!h.dateText && !h.location) continue;
-          const iso = h.dateText ? parseDateText(h.dateText, st.time.date || undefined) : null;
+          const iso = h.dateText ? nnbFixYearSlip(parseDateText(h.dateText, st.time.date || undefined), st.time.date) : null;
           const key = `${i}|${iso || ''}|${h.location || ''}|${h.clock || ''}|${st.direction?.time ? 1 : 0}`;
           if (st.time.headerSeen?.key === key) return false;
           st.time.headerSeen = { idx: i, key, date: iso || '', location: h.location || '', clock: h.clock || '' };
@@ -845,7 +903,7 @@ const GENRE_HINTS = {
       if ((m = line.match(/^DATE\s*[:：]?\s*(.+)$/i))) {
           if (!st.direction.time) return true;
           if (t.date && nnbHeaderMode(st)) return true;
-          const iso = parseDateText(m[1], t.date);
+          const iso = nnbFixYearSlip(parseDateText(m[1], t.date), t.date);
           if (iso) {
               if (t.date && iso !== t.date) {
                   t.dayStartedAtMsg = ctx().chat?.length ?? 0;
@@ -1741,7 +1799,7 @@ function findRel(st, a, b) {
 
 const REL_INJECT_HEADER = '[Relationships and ties between characters — the canon of their dynamics. Keep to these lines in conversations, glances, sympathies and arguments.]';
 
-function getActiveSceneHeroSet(st) {
+function getActiveSceneHeroSet(st, forThink = false) {
     const active = new Set();
     const names = storyNames();
     if (names.user) active.add(normName(names.user));
@@ -1750,7 +1808,9 @@ function getActiveSceneHeroSet(st) {
     if (!st) return active;
 
     const chat = (ctx().chat || []).filter(m => m && !m.is_system && m.mes);
-    const recentMsgsText = chat.slice(-4).map(m => `${m.name || ''}: ${m.mes || ''}`).join('\n');
+    // Размышление читает всё с прошлой проверки — значит, «в сцене» для него все, кто упомянут с тех пор (но не больше 20 сообщений)
+    const fromIdx = forThink ? Math.max(chat.length - 20, Math.min(chat.length - 4, Number(st.lastThinkAt || 0) - 1)) : chat.length - 4;
+    const recentMsgsText = chat.slice(Math.max(0, fromIdx)).map(m => `${m.name || ''}: ${m.mes || ''}`).join('\n');
     const compText = st.map?.currentCompanion || '';
     const curPlace = st.map?.current ? (st.map.places || []).find(p => p.id === st.map.current) : null;
     const placeText = curPlace ? `${curPlace.title || ''} ${curPlace.desc || ''}` : '';
@@ -2237,8 +2297,10 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
     const sorted = [...(list || [])].sort((a, b) => (!!b.favorite - !!a.favorite) || a.id - b.id);
     all.push(...sorted);
     if (!all.length) return (mode === 'active' || mode === 'sleeping') ? '' : '(none yet)';
-    const useSmartFocus = !forThink && settings().tokenSaverMode !== false && all.length > 3;
-    const activeSet = useSmartFocus ? getActiveSceneHeroSet(st) : null;
+    // Умный фокус и для размышления: полные карточки — только героям сцены, остальным — короткая справка.
+    // Размышление дописывает факты через NPCFACT, ему не нужно перечитывать досье всех отсутствующих каждый ход.
+    const useSmartFocus = settings().tokenSaverMode !== false && all.length > 3;
+    const activeSet = useSmartFocus ? getActiveSceneHeroSet(st, forThink) : null;
     const fullLines = [];
     const sleepingLines = [];
 
@@ -2251,8 +2313,7 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
             let line = `— ${n.name}${favTag}: ${formattedCard}`;
             if (forThink) line += ' (do NOT shorten or rewrite the existing description — if important new facts about this character came out in the chat, add them via NPCFACT)';
             if (n.status) line += `\n   ${forThink ? 'Сейчас' : 'Now'}: ${n.status}`;
-            const look = nnbNpcActiveLook(n);
-            if (look) line += `\n   ${forThink ? 'Одет(а)' : 'Wearing'}: ${look.desc || look.title}`;
+            // Наряды героев рассказчику не шлём: описание одежды тратит токены каждый ход, а картинки берут его из гардероба сами
             line += `\n   ${formatNpcScaleSummary(n, forThink)}`;
             fullLines.push(line);
         } else {
@@ -2284,7 +2345,9 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
             : '';
     }
     if (sleepingLines.length) {
-        fullLines.push(`\n[Secondary acquaintances off-screen (not in the scene now — short reference):\n${sleepingLines.join('\n')}]`);
+        fullLines.push(forThink
+            ? `\n[Off-screen characters (not in the scene now — short reference; their full cards are stored. They are NOT new: never re-create them with NPC — add new facts only via NPCFACT):\n${sleepingLines.join('\n')}]`
+            : `\n[Secondary acquaintances off-screen (not in the scene now — short reference):\n${sleepingLines.join('\n')}]`);
     }
     return fullLines.join('\n');
 }
@@ -20083,88 +20146,190 @@ async function askText(title, initial = '') {
 }
 
 // ===== 🗜 Сжатие записей блокнота: длинные карточки героев, связи, летопись — короче, без потери фактов =====
+// 🗜 Сжатие блокнота. Одна функция собирает ВСЁ, что уходит рассказчику и размышлению длинными текстами,
+// одна функция применяет ответ модели, одна — откатывает. Карточки с 🔒 тоже сжимаются: замочек
+// ставится на каждого героя автоматически (при создании и любой ручной правке) и защищает от
+// дописывания размышлением, а сжатие — ручная команда с полным откатом. Замочек после сжатия сохраняется.
+const NNB_COMPRESS_MIN = { npc: 300, prof: 160, rel: 160, intr: 200, arc: 160, evo: 160, sum: 1500, chron: 300 };
+const NNB_COMPRESS_BATCH_CHARS = 7000;
+function nnbCompressCollect(st) {
+    const items = [];
+    const add = (kind, ref, field, label, key) => {
+        const text = String(ref?.[field] || '').trim();
+        if (text.length > NNB_COMPRESS_MIN[kind]) items.push({ kind, ref, field, label, key, text });
+    };
+    const heroes = [ensureMainCharCard(st), ...(st.npcs || [])].filter(Boolean);
+    for (const n of heroes) {
+        const key = n.isMainChar ? 'main' : `npc:${n.id}`;
+        add('npc', n, 'card', `ГЕРОЙ ${n.name}`, key);
+        for (const [f, ru] of [['likes', 'любит'], ['dream', 'мечта'], ['fear', 'страх'], ['turnOns', 'заводит']]) add('prof', n, f, `ГЕРОЙ ${n.name} — ${ru}`, key);
+    }
+    for (const r of (st.relationships || [])) add('rel', r, 'desc', `СВЯЗЬ ${r.a} ${r.arrow || '↔'} ${r.b}`, `rel:${r.id}`);
+    for (const it of (st.intrigues || [])) add('intr', it, 'text', `ТАЙНА T${it.id}`, `intr:${it.id}`);
+    for (const a of (st.arcs || [])) add('arc', a, 'text', `АРКА ${a.who}`, `arc:${a.id}`);
+    (st.evolved || []).forEach((e, i) => add('evo', e, 'text', `ПЕРЕМЕНА ${e.who}`, `evo:${i}:${e.who}`));
+    add('sum', st, 'storySummary', 'ЛЕТОПИСЬ', 'sum');
+    // Хроника: модель часто записывает одну и ту же сцену 2–3 раза разными словами — сжимаем день целиком в одну запись
+    const byDay = new Map();
+    for (const e of ((st.time && Array.isArray(st.time.timeline)) ? st.time.timeline : [])) {
+        if (!e?.date) continue;
+        if (!byDay.has(e.date)) byDay.set(e.date, []);
+        byDay.get(e.date).push(e);
+    }
+    for (const [date, list] of byDay) {
+        const text = list.map(e => String(e.text || '').trim()).filter(Boolean).join('\n');
+        if (text.length > NNB_COMPRESS_MIN.chron && (list.length > 1 || text.length > 500)) {
+            items.push({ kind: 'chron', ref: { text }, field: 'text', label: `ХРОНИКА ${date}`, key: `chron:${date}`, text, date, entries: list });
+        }
+    }
+    return items;
+}
+function nnbCompressFindRef(st, key) {
+    if (key === 'sum') return st;
+    if (key === 'main') return ensureMainCharCard(st);
+    const [kind, id, who] = String(key).split(':');
+    if (kind === 'npc') return (st.npcs || []).find(n => String(n.id) === id);
+    if (kind === 'rel') return (st.relationships || []).find(r => String(r.id) === id);
+    if (kind === 'intr') return (st.intrigues || []).find(x => String(x.id) === id);
+    if (kind === 'arc') return (st.arcs || []).find(x => String(x.id) === id);
+    if (kind === 'evo') { const e = (st.evolved || [])[Number(id)]; return e && e.who === who ? e : null; }
+    return null;
+}
+function nnbCompressBatches(items) {
+    const batches = [];
+    let cur = [], size = 0;
+    for (const x of items) {
+        if (cur.length && size + x.text.length > NNB_COMPRESS_BATCH_CHARS) { batches.push(cur); cur = []; size = 0; }
+        cur.push(x); size += x.text.length;
+    }
+    if (cur.length) batches.push(cur);
+    return batches;
+}
+function nnbCompressPrompt(batch) {
+    return `${SELF_CONTAINED_PROMPT_MARKER}You are condensing the reference notes a roleplay narrator reads every turn. Rewrite each record below as a compact note of about 35–50% of its length.
+Rules:
+- Keep every distinct fact: names, ages, dates, appearance details, relationships, likes and dislikes, fears, secrets, promises, plot events and who did what.
+- These records grew by appending, so the same fact is often restated in different words — state each fact once. When an older line is contradicted by a newer one (e.g. «just colleagues» → later a couple), keep only the newer state.
+- Drop filler, narration, metaphors, emotional commentary and generic phrases that carry no fact.
+- Dense note style: short clauses separated by semicolons are fine; full literary sentences are not needed.
+- ГЕРОЙ records: keep who the character is, looks, personality, background, abilities, habits and the CURRENT state of their relationships. Past plot episodes (dated retellings of what happened) shrink to their lasting result in one short clause — the chronicle keeps the episodes. Drop clothing and outfit descriptions entirely — outfits are kept in the wardrobe.
+- ХРОНИКА records are the entries of one story day: merge entries that describe the same scene into one, keep distinct scenes as separate short sentences.
+- For ЛЕТОПИСЬ keep chronological order and every event that still matters; merge minor steps of one episode into one line.
+- Russian, third person. Add nothing that isn't in the record.
+Output every record under its exact header line, in the same order, and nothing else:
+
+${batch.map(x => `=== ${x.n}. ${x.label} ===\n${x.text}`).join('\n\n')}`;
+}
+function nnbCompressParse(raw) {
+    const parts = {};
+    String(raw || '').split(/^\s*={2,}\s*(\d+)\.[^\n]*?={2,}\s*$/m).forEach((chunk, i, arr) => {
+        if (i % 2 === 1) parts[Number(chunk)] = String(arr[i + 1] || '').trim();
+    });
+    return parts;
+}
+// Принимаем сжатый текст, только если он заметно короче и не подозрительно мал (потеря фактов)
+function nnbCompressAccept(oldText, newText) {
+    const nt = String(newText || '').trim();
+    return !!nt && nt.length >= oldText.length * 0.15 && nt.length <= oldText.length * 0.9;
+}
 async function nnbCompressNotebook() {
     const st = store();
     if (!st) { toastr.warning('Сначала открой чат', 'Блокнот рассказчика'); return; }
     if (busy) { toastr.info('Блокнот сейчас думает — нажми ещё раз, когда закончит', 'Блокнот рассказчика'); return; }
-    const items = [];
-    const all = [ensureMainCharCard(st), ...(st.npcs || [])].filter(Boolean);
-    for (const n of all) {
-        if (n.locked) continue;
-        const t = String(n.card || '').trim();
-        if (t.length > 500) items.push({ kind: 'npc', ref: n, label: `ГЕРОЙ ${n.name}`, text: t });
-    }
-    for (const r of (st.relationships || [])) {
-        if (r.locked) continue;
-        const t = String(r.desc || '').trim();
-        if (t.length > 220) items.push({ kind: 'rel', ref: r, label: `СВЯЗЬ ${r.a} ${r.arrow || '↔'} ${r.b}`, text: t });
-    }
-    for (const it of (st.intrigues || [])) {
-        const t = String(it.text || '').trim();
-        if (t.length > 300) items.push({ kind: 'intr', ref: it, label: `ТАЙНА T${it.id}`, text: t });
-    }
-    for (const a of (st.arcs || [])) {
-        const t = String(a.text || '').trim();
-        if (t.length > 250) items.push({ kind: 'arc', ref: a, label: `АРКА ${a.who}`, text: t });
-    }
-    if (String(st.storySummary || '').trim().length > 2500) items.push({ kind: 'sum', ref: st, label: 'ЛЕТОПИСЬ', text: String(st.storySummary).trim() });
-    if (!items.length) { toastr.info('Сжимать нечего: записи и так короткие (защищённые 🔒 карточки не трогаю)', 'Блокнот рассказчика'); return; }
+    const items = nnbCompressCollect(st);
+    if (!items.length) { toastr.info('Сжимать нечего: все записи и так короткие', 'Блокнот рассказчика'); return; }
+    items.forEach((x, i) => { x.n = i + 1; });
+    const batches = nnbCompressBatches(items);
     const before = items.reduce((a, x) => a + x.text.length, 0);
-    const req = `${SELF_CONTAINED_PROMPT_MARKER}Compress each record below to about half its length. Keep EVERY fact, name, date, relationship detail, preference, fear and plot point; drop repetition, filler and purple prose. Write in Russian, same third-person style. Keep each record's header line exactly as given. Output ONLY the records in the same format.
-
-${items.map((x, i) => `=== ${i + 1}. ${x.label} ===\n${x.text}`).join('\n\n')}`;
+    const backup = { at: Date.now(), v: 2, list: [] };
+    let after = 0, applied = 0, failedBatches = 0, stopped = false;
     busy = true;
-    setStatus('🗜 Сжимаю записи…');
-    let raw = '';
     try {
-        raw = String(await quietGenerate(req, Math.min(16000, Math.ceil(before / 2) + 1500)) || '');
-    } catch (e) {
+        for (let b = 0; b < batches.length; b++) {
+            const batch = batches[b];
+            const size = batch.reduce((a, x) => a + x.text.length, 0);
+            setStatus(`🗜 Сжимаю записи… ${b + 1}/${batches.length}`);
+            let parts = {};
+            try {
+                parts = nnbCompressParse(await quietGenerate(nnbCompressPrompt(batch), Math.min(16000, size + 2000)));
+            } catch (e) {
+                if (nnbIsStopError(e)) { stopped = true; after += batches.slice(b).flat().reduce((a, x) => a + x.text.length, 0); break; }
+                console.warn('[npc_notebook] compress batch failed', e);
+                failedBatches++;
+            }
+            for (const x of batch) {
+                const nt = parts[x.n];
+                // запись могла измениться, пока модель думала — тогда не трогаем
+                if (!nnbCompressAccept(x.text, nt) || (x.kind !== 'chron' && String(x.ref[x.field] || '').trim() !== x.text)) { after += x.text.length; continue; }
+                if (x.kind === 'chron') {
+                    // день хроники становится одной записью; если пока модель думала, в этот день что-то добавилось — не трогаем
+                    const tl = st.time.timeline;
+                    const nowDay = tl.filter(e => e.date === x.date);
+                    if (nowDay.length !== x.entries.length || nowDay.some((e, i) => e !== x.entries[i])) { after += x.text.length; continue; }
+                    const pos = tl.indexOf(nowDay[0]);
+                    st.time.timeline = tl.filter(e => e.date !== x.date);
+                    st.time.timeline.splice(pos, 0, { date: x.date, text: nt.trim().replace(/\s*\n\s*/g, ' ') });
+                    backup.list.push({ key: x.key, field: 'chron', old: x.entries.map(e => e.text), now: st.time.timeline[pos].text });
+                    after += st.time.timeline[pos].text.length;
+                    applied++;
+                    continue;
+                }
+                x.ref[x.field] = nt.trim();
+                backup.list.push({ key: x.key, field: x.field, old: x.text, now: x.ref[x.field] });
+                after += x.ref[x.field].length;
+                applied++;
+            }
+        }
+    } finally {
         busy = false;
         setStatus('');
-        if (!nnbIsStopError(e)) toastr.error(String(e?.message || e), 'Сжатие не удалось');
-        return;
     }
-    busy = false;
-    const parts = {};
-    raw.split(/^===\s*(\d+)\.[^=\n]*===\s*$/m).forEach((chunk, i, arr) => { if (i % 2 === 1) parts[Number(chunk)] = String(arr[i + 1] || '').trim(); });
-    const backup = { at: Date.now(), npcs: {}, rels: {}, sum: null };
-    let after = 0, applied = 0;
-    items.forEach((x, i) => {
-        const nt = parts[i + 1];
-        // защита: пусто, подозрительно коротко (потеря фактов) или длиннее исходника — оставляем как было
-        if (!nt || nt.length < x.text.length * 0.25 || nt.length >= x.text.length) { after += x.text.length; return; }
-        if (x.kind === 'npc') { backup.npcs[x.ref.name] = x.text; x.ref.card = nt; }
-        if (x.kind === 'rel') { backup.rels[x.ref.id] = x.text; x.ref.desc = nt; }
-        if (x.kind === 'sum') { backup.sum = x.text; st.storySummary = nt; }
-        if (x.kind === 'intr') { (backup.intr = backup.intr || {})[x.ref.id] = x.text; x.ref.text = nt; }
-        if (x.kind === 'arc') { (backup.arcs = backup.arcs || {})[x.ref.id] = x.text; x.ref.text = nt; }
-        after += nt.length;
-        applied++;
-    });
-    if (!applied) { setStatus(''); toastr.warning('Модель не вернула сжатые записи — ничего не изменено', 'Блокнот рассказчика'); return; }
+    if (!applied) { toastr.warning(stopped ? 'Сжатие остановлено — ничего не изменено' : failedBatches ? 'Модель не ответила — ничего не изменено' : 'Модель не вернула сжатые записи — ничего не изменено', 'Блокнот рассказчика'); return; }
     st.compressBackup = backup;
     await ctx().saveMetadata();
     updateInjection();
     renderPanel();
-    setStatus('');
-    const t = toastr.success(`Сжато записей: ${applied}. Было ${before} знаков, стало ${after} (−${Math.round((1 - after / before) * 100)}%).<br><u style="cursor:pointer">↩️ Вернуть как было</u>`, '🗜 Блокнот сжат', { escapeHtml: false, timeOut: 15000 });
+    const miss = items.length - applied;
+    const why = stopped ? ` (остановлено вручную — остальное не трогала)` : failedBatches ? ` (часть запросов не прошла — нажми 🗜 ещё раз, чтобы досжать остальное)` : (miss ? ` (остальные модель не сократила — остались как были)` : '');
+    const t = toastr.success(`Сжато записей: ${applied} из ${items.length}${why}. Было ${before} знаков, стало ${after} (−${Math.round((1 - after / before) * 100)}%).<br><u style="cursor:pointer">↩️ Вернуть как было</u>`, '🗜 Блокнот сжат', { escapeHtml: false, timeOut: 20000, extendedTimeOut: 20000 });
     try { t.find('u').on('click', () => nnbUndoCompress()); } catch (e) { /* ignore */ }
 }
 async function nnbUndoCompress() {
     const st = store();
     const b = st?.compressBackup;
     if (!b) return;
-    const all = [ensureMainCharCard(st), ...(st.npcs || [])].filter(Boolean);
-    for (const [name, text] of Object.entries(b.npcs || {})) { const n = all.find(x => x.name === name); if (n) n.card = text; }
-    for (const [id, text] of Object.entries(b.rels || {})) { const r = (st.relationships || []).find(x => String(x.id) === String(id)); if (r) r.desc = text; }
-    if (b.sum) st.storySummary = b.sum;
-    for (const [id, text] of Object.entries(b.intr || {})) { const it = (st.intrigues || []).find(x => String(x.id) === String(id)); if (it) it.text = text; }
-    for (const [id, text] of Object.entries(b.arcs || {})) { const a = (st.arcs || []).find(x => String(x.id) === String(id)); if (a) a.text = text; }
+    let restored = 0, skipped = 0;
+    if (b.v === 2) {
+        for (const e of (b.list || [])) {
+            if (e.field === 'chron') {
+                const date = String(e.key).slice('chron:'.length);
+                const tl = (st.time && Array.isArray(st.time.timeline)) ? st.time.timeline : [];
+                const day = tl.filter(x => x.date === date);
+                if (day.length !== 1 || String(day[0].text || '').trim() !== e.now) { skipped++; continue; }
+                const pos = tl.indexOf(day[0]);
+                tl.splice(pos, 1, ...e.old.map(text => ({ date, text })));
+                restored++;
+                continue;
+            }
+            const ref = nnbCompressFindRef(st, e.key);
+            // запись успели дополнить после сжатия — не затираем новое
+            if (!ref || String(ref[e.field] || '').trim() !== e.now) { skipped++; continue; }
+            ref[e.field] = e.old;
+            restored++;
+        }
+    } else {
+        const all = [ensureMainCharCard(st), ...(st.npcs || [])].filter(Boolean);
+        for (const [name, text] of Object.entries(b.npcs || {})) { const n = all.find(x => x.name === name); if (n) { n.card = text; restored++; } }
+        for (const [id, text] of Object.entries(b.rels || {})) { const r = (st.relationships || []).find(x => String(x.id) === String(id)); if (r) { r.desc = text; restored++; } }
+        if (b.sum) { st.storySummary = b.sum; restored++; }
+        for (const [id, text] of Object.entries(b.intr || {})) { const it = (st.intrigues || []).find(x => String(x.id) === String(id)); if (it) { it.text = text; restored++; } }
+        for (const [id, text] of Object.entries(b.arcs || {})) { const a = (st.arcs || []).find(x => String(x.id) === String(id)); if (a) { a.text = text; restored++; } }
+    }
     delete st.compressBackup;
     await ctx().saveMetadata();
     updateInjection();
     renderPanel();
-    toastr.info('Записи возвращены как были до сжатия', 'Блокнот рассказчика');
+    toastr.info(`Возвращено записей: ${restored}${skipped ? `. Не тронуто ${skipped} — их уже дополнили после сжатия` : ''}`, 'Блокнот рассказчика');
 }
 
 // ===== 🧩 Модули: все функции блокнота включаются/выключаются в одном месте =====
@@ -20804,7 +20969,7 @@ SCALE [${n.name}]: дружба=exact_number_from_-100_to_100 | романтик
     return ok;
 }
 
-// ===== 👔 Гардероб NPC: свои наряды текстом или выбор из 5 вариантов; активный наряд — рассказчику и в картинки =====
+// ===== 👔 Гардероб NPC: свои наряды текстом или выбор из 5 вариантов; активный наряд — в картинки =====
 function nnbNpcWardrobe(n) {
     if (!n.wardrobe || typeof n.wardrobe !== 'object') n.wardrobe = { looks: [], activeId: null, nextId: 1 };
     if (!Array.isArray(n.wardrobe.looks)) n.wardrobe.looks = [];
@@ -20823,7 +20988,7 @@ function nnbNpcAddLook(n, look, wear = false) {
     if (wear) nnbNpcWear(n, l.id);
     return l;
 }
-// Надеть: наряд становится одеждой героя для рассказчика и для картинок (сегодняшняя память одежды из текста сбрасывается)
+// Надеть: наряд становится одеждой героя для картинок (сегодняшняя память одежды из текста сбрасывается)
 function nnbNpcWear(n, lookId) {
     const w = nnbNpcWardrobe(n);
     w.activeId = lookId;
@@ -21990,6 +22155,37 @@ Write a detailed chronicle in Russian in 4 extensive sections with exactly these
     }
 }
 
+// Номера сообщений (когда что появилось) после переезда или удаления сообщений могут указывать «в будущее» нового чата —
+// тогда находка гачи висит в подсказке вечно, напоминания не стареют и т.п. Такие номера считаем старыми (0).
+const NNB_MSG_INDEX_KEYS = new Set(['at', 'closedAt', 'dripAt', 'dayStartedAtMsg', 'idx', 'enteredAt', 'untilMsg']);
+function nnbRebaseMessageIndexes(st, len) {
+    let changed = 0;
+    const walk = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 6) return;
+        for (const k of Object.keys(o)) {
+            if (k === 'scenes' || k === 'lastSceneMeta' || k === 'pageMetaMap') continue; // картинки привязаны к сообщениям по-своему
+            const v = o[k];
+            // ≥ 1e9 — это время (Date.now()), а не номер сообщения
+            if (NNB_MSG_INDEX_KEYS.has(k) && typeof v === 'number' && v > len && v < 1e9) {
+                o[k] = 0;
+                changed++;
+            } else if (v && typeof v === 'object') walk(v, depth + 1);
+        }
+    };
+    walk(st, 0);
+    if (Number(st.lastThinkAt) > len) { st.lastThinkAt = len; changed++; }
+    return changed;
+}
+// Починка состояния при открытии чата: номера сообщений «из будущего» и сохранённый скачок года
+function nnbRepairChatState() {
+    const st = store();
+    if (!st) return;
+    const len = ctx().chat?.length ?? 0;
+    let changed = len > 0 && nnbRebaseMessageIndexes(st, len) > 0; // пустой чат (ещё не загрузился) не трогаем
+    if (nnbRepairYearSlip(st)) changed = true;
+    if (changed) ctx().saveMetadata();
+}
+
 async function applyMigrationPackageToCurrentChat(pkg, insertBridgeMessage = true) {
     const c = ctx();
     if (!c.chatId || !c.chatMetadata) {
@@ -22003,6 +22199,8 @@ async function applyMigrationPackageToCurrentChat(pkg, insertBridgeMessage = tru
     }
     if (restored.mainCharCard) restored.mainCharCard.locked = true;
     restored.lastThinkAt = c.chat?.length ?? 0;
+    nnbRebaseMessageIndexes(restored, c.chat?.length ?? 0);
+    nnbRepairYearSlip(restored);
     c.chatMetadata[MODULE] = restored;
     store();
 
@@ -24991,6 +25189,8 @@ jQuery(async () => {
     });
 
     const ev = c.event_types;
+    // первым делом — починка состояния чата, до пересборки подсказок
+    if (ev.CHAT_CHANGED) c.eventSource.on(ev.CHAT_CHANGED, () => { try { nnbRepairChatState(); } catch (e) { console.warn('[npc_notebook] repair failed', e); } });
     c.eventSource.on(ev.MESSAGE_RECEIVED, () => { recordLiveUsageMessage(false); onMessageReceived(); });
     for (const e of [ev.MESSAGE_SENT, ev.CHAT_CHANGED, ev.MESSAGE_DELETED]) {
         if (e) c.eventSource.on(e, () => { updateInjection(); renderPanel(); });
