@@ -861,7 +861,7 @@ const GENRE_HINTS = {
               st.time.dayStartedAtMsg = i;
               changed = true;
           }
-          if (h.clock) st.time.clock = h.clock;
+          if (h.clock && h.clock !== st.time.clock) { st.time.clock = h.clock; changed = true; }
           if (h.location && st.map && Array.isArray(st.map.places)) {
               const low = h.location.toLowerCase();
               // «в лаборатории Лайоса» ↔ «Лаборатория Лайоса»: сравниваем основы слов, а не точную строку
@@ -1583,16 +1583,6 @@ function settings() {
         if (s.thinkPrompt === NNB_OLD_RU_THINK) s.thinkPrompt = DEFAULT_THINK;
         if (s.injectPrompt === NNB_OLD_RU_INJECT) s.injectPrompt = DEFAULT_INJECT;
         s.promptVersion = 7;
-        ctx().saveSettingsDebounced();
-    }
-    if ((s.promptVersion || 0) < 6) {
-        if (!s.naiModel || s.naiModel === 'nai-diffusion-5-full' || s.naiModel === 'nai-diffusion-4-5-full') {
-            s.naiModel = 'nai-diffusion-5-full-medium';
-        }
-        if (s.naiPrefix === 'very aesthetic, masterpiece, best quality, no text') {
-            s.naiPrefix = '';
-        }
-        s.promptVersion = 6;
         ctx().saveSettingsDebounced();
     }
     return s;
@@ -2986,7 +2976,7 @@ function nnbDirectorParseScenes(raw) {
         }
         if (!cur) continue;
         if (/^END\b/i.test(line)) { cur = null; continue; }
-        const f = line.match(/^([A-Z]+)\s*[:：]\s*(.*)$/);
+        const f = line.match(/^([A-Z]+)\s*[:：]\s*(.*)$/i);
         if (!f) { if (cur.beats.length) cur.beats[cur.beats.length - 1] += ` ${line}`; continue; }
         const key = f[1].toUpperCase();
         const val = f[2].trim();
@@ -3932,7 +3922,19 @@ async function quietGenerateRetry(prompt, maxTokens = 0) {
         if (nnbIsStopError(err) || !/429|too many|rate|exhausted|quota/i.test(msg)) throw err;
         setStatus('Лимит запросов — жду 30 секунд и пробую ещё раз…');
         toastr.info('Лимит запросов у провайдера. Повторю через 30 секунд.', 'Блокнот рассказчика');
-        await new Promise(r => setTimeout(r, 30000));
+        const stopEpoch = NNB_STOP.epoch;
+        let timer;
+        let rejectStop;
+        try {
+            await Promise.race([
+                new Promise(resolve => { timer = setTimeout(resolve, 30000); }),
+                new Promise((_, reject) => { rejectStop = reject; NNB_STOP.rejecters.add(reject); }),
+            ]);
+            if (NNB_STOP.epoch !== stopEpoch) throw nnbStopError();
+        } finally {
+            clearTimeout(timer);
+            if (rejectStop) NNB_STOP.rejecters.delete(rejectStop);
+        }
         return await quietGenerateOnce(prompt, maxTokens);
     }
 }
@@ -3942,8 +3944,7 @@ function bracketTag(line) {
     return line.replace(/^(ADD|INTRIGUE|ITEM)\s+([^\s\[\]:：—–-]{1,20})\s*([:：—–-])/i, '$1 [$2]$3');
 }
 
-function parseAndApply(raw) {
-    const st = store();
+function parseAndApply(raw, st = store()) {
     const s = settings();
     const len = ctx().chat.length;
     const res = { added: [], done: [], dropped: [], intrigues: [], clues: 0, solved: 0 };
@@ -4670,7 +4671,7 @@ Reply ONLY with a line in the format <!--ACTIONS: option 1 | option 2 | option 3
 
     toastr.info('Придумываю варианты действий…', '💡 Подсказки');
     try {
-        const raw = await quietGenerate(prompt);
+        const raw = normalizeSpaces(await quietGenerateRetry(prompt)).replace(/<(think|thinking|reasoning)>[\s\S]*?<\/(think|thinking|reasoning)>/gi, '').trim();
         const m = raw && raw.match(/(?:<!--\s*ACTIONS|\[\s*ACTIONS|\bACTIONS)\s*[:：]\s*([\s\S]+?)(?:-->|\]|$)/i);
         if (m) {
             const parsed = parseActionPrompts(m[1]);
@@ -4801,7 +4802,7 @@ Next planned scene #${chk.id}: «${chk.text}»${chk.needs ? ` (needs: ${chk.need
     } finally {
         if (ctx().chatId === chatIdAtStart) {
             if (!thinkStopped) st.lastThinkAt = ctx().chat.length; // остановили вручную — эти сообщения обдумаем в следующий раз
-            await ctx().saveMetadata();
+            try { await ctx().saveMetadata(); } catch (e) { console.warn('[npc_notebook] saveMetadata', e); }
         }
         busy = false;
         updateInjection();
@@ -4887,7 +4888,7 @@ async function rerollNote(id, kind = 'note') {
         console.error('[npc_notebook]', err);
         toastr.error(String(err?.message || err), 'Блокнот рассказчика: ошибка');
     } finally {
-        if (ctx().chatId === chatIdAtStart) await ctx().saveMetadata();
+        if (ctx().chatId === chatIdAtStart) { try { await ctx().saveMetadata(); } catch (e) { console.warn('[npc_notebook] saveMetadata', e); } }
         busy = false;
         updateInjection();
         renderPanel();
@@ -4948,7 +4949,7 @@ async function runHolidayStep(opts) {
     } catch (err) {
         console.error('[npc_notebook]', err);
     } finally {
-        if (ctx().chatId === chatId) await ctx().saveMetadata();
+        if (ctx().chatId === chatId) { try { await ctx().saveMetadata(); } catch (e) { console.warn('[npc_notebook] saveMetadata', e); } }
         busy = false;
         updateInjection();
         renderPanel();
@@ -4966,11 +4967,28 @@ async function runFlavor() {
     try {
         await fillFlavor(st, true);
         await ctx().saveMetadata();
+    } catch (e) {
+        if (!nnbIsStopError(e)) {
+            console.error('[npc_notebook] flavor', e);
+            toastr.error(`Не удалось сохранить колорит: ${escapeHtml(e?.message || e)}`, 'Блокнот рассказчика', { escapeHtml: false });
+        }
     } finally {
         busy = false;
         updateInjection();
         renderPanel();
     }
+}
+
+async function nnbWaitNotBusy(maxMs = 90000) {
+    const stopEpoch = NNB_STOP.epoch;
+    const deadline = Date.now() + maxMs;
+    while (busy) {
+        if (NNB_STOP.epoch !== stopEpoch) throw nnbStopError();
+        if (Date.now() >= deadline) return false;
+        await new Promise(resolve => setTimeout(resolve, 500));
+    }
+    if (NNB_STOP.epoch !== stopEpoch) throw nnbStopError();
+    return true;
 }
 
 // Общая обёртка для ручных действий с запросом к модели
@@ -4996,7 +5014,7 @@ async function withBusy(status, fn) {
         toastr.error(String(err?.message || err), 'Блокнот рассказчика: ошибка');
         return undefined;
     } finally {
-        if (ctx().chatId === chatId) await ctx().saveMetadata();
+        if (ctx().chatId === chatId) { try { await ctx().saveMetadata(); } catch (e) { console.warn('[npc_notebook] saveMetadata', e); } }
         busy = false;
         updateInjection();
         renderPanel();
@@ -5356,15 +5374,15 @@ function nnbCurrentLocationText(st) {
             if (m) return m[1].trim();
         }
     } catch (e) { /* ignore */ }
-    const cur = st?.map?.current;
-    return String((cur && (cur.title || cur.name)) || '').trim();
+    const pl = (st?.map?.places || []).find(p => p.id === st.map.current);
+    return String(pl?.title || pl?.name || '').trim();
 }
 function nnbLocationKey(txt) {
     // «Квартира Ани, прихожая» → «квартира ани»: комнату внутри того же места сменой локации не считаем
     return String(txt || '').toLowerCase().replace(/ё/g, 'е').split(/[,.;:(]/)[0].replace(/\s+/g, ' ').trim();
 }
 const NNB_SWIMWEAR_RE = /купальн|бикини|монокини|плавк|парео|swim|bikini|monokini|trunks|sarong/i;
-const NNB_WATER_PLACE_RE = /бассейн|пляж|бан[яеиюь]|терм|саун|парилк|парн|купел|мор[еяю]|озер|рек[аеиу]|спа\b|аквапарк|душ|pool|beach|sauna|bath|onsen|spa\b|lake|sea\b/i;
+const NNB_WATER_PLACE_RE = /бассейн|пляж|бан[яеиюь]|терм|саун|парилк|парн|купел|мор[еяю]|озер|рек[аеиу]|спа(?![а-яё])|аквапарк|душ|pool|beach|sauna|bath|onsen|spa\b|lake|sea\b/i;
 function nnbOutfitStaleReason(st) {
     const a = st?.wardrobe?.active;
     if (!a || a.status !== 'worn' || !a.look) return '';
@@ -5989,6 +6007,19 @@ async function imagesFetch(url, init) {
         return res;
     }
 }
+function nnbOpenImageFull(url) {
+    if (String(url || '').startsWith('data:')) {
+        try {
+            const objectUrl = URL.createObjectURL(dataUrlToBlob(url));
+            window.open(objectUrl, '_blank');
+            setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+        } catch (e) {
+            console.error('[npc_notebook] open image', e);
+            toastr.error('Не удалось открыть картинку в полном размере.', '🖼 Картинка');
+        }
+    } else window.open(url, '_blank');
+}
+
 function dataUrlToBlob(dataUrl) {
     const [head, b64] = dataUrl.split(',');
     const type = (head.match(/data:([^;]+)/) || [])[1] || 'image/png';
@@ -6376,8 +6407,9 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     const wantsText = /\b(speech bubbles?|text bubbles?|dialogue|caption|lettering|sign with text|title text|sound effects?|onomatopoeia)\b/i.test(basePrompt);
     const qualityTags = (isV4Plus ? ['very aesthetic', 'masterpiece', 'no text'] : ['best quality', 'amazing quality', 'very aesthetic', 'absurdres'])
         .filter(t => !(t === 'no text' && wantsText));
+    const qualityPrompt = basePrompt.replace(/[{}\[\]()]/g, '').replace(/\d+(?:\.\d+)?::|::/g, '').replace(/:\d+(?:\.\d+)?\s*(?=,|$)/g, '');
     const missingQuality = qualityOn
-        ? qualityTags.filter(t => !new RegExp(`(^|,)\\s*${t}\\s*(,|$)`, 'i').test(basePrompt))
+        ? qualityTags.filter(t => !new RegExp(`(^|,)\\s*${t}\\s*(,|$)`, 'i').test(qualityPrompt))
         : [];
     const fullPrompt = [basePrompt, ...missingQuality].filter(Boolean).join(', ');
     logImageDiag(`Запуск NovelAI (${model}, steps=${steps}, scale=${scale}, rescale=${cfgRescale}, ${width}x${height})`, `ПОЗИТИВ: ${fullPrompt}\nНЕГАТИВ: ${negPrompt}`);
@@ -9484,6 +9516,7 @@ function findSavedSceneMeta(mesId) {
 }
 
 async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId = undefined) {
+    const expectedChatId = ctx().chatId;
     const mode = settings().sceneCameraMode || 'ask';
     if (!forceAsk && mode !== 'ask' && !hasValidSceneMeta(existingMeta)) return { mode };
     return new Promise(resolve => {
@@ -9532,7 +9565,7 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
                     const lbl = $('<span style="font-size:0.75em;"></span>').text(`Вариант ${hIdx + 1}`);
                     thWrap.append(th, lbl);
                     thWrap.on('click', async () => {
-                        await attachToLastMessage(hUrl, existingMeta.mesId, { ...existingMeta, url: hUrl });
+                        await attachToLastMessage(hUrl, existingMeta.mesId, { ...existingMeta, url: hUrl }, false, expectedChatId);
                         finish(null);
                     });
                     thumbs.append(thWrap);
@@ -11341,6 +11374,13 @@ function stopBackgroundGenerationKeepAlive() {
 
 let sceneDrawing = false;
 async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null) {
+    const startChatId = ctx().chatId;
+    const chatChanged = () => {
+        if (ctx().chatId === startChatId) return false;
+        logImageDiag('Чат сменился — картинка не прикреплена');
+        toastr.warning('Пока рисовалась сцена, чат сменился — картинка не прикреплена (файл сохранён на сервере).', '🎬 Сцена');
+        return true;
+    };
     try { const stW = store(); if (stW) nnbAutoRetireStaleOutfit(stW); } catch (e) { /* ignore */ }
     if (sceneDrawing) {
         const elapsed = sceneDrawingStartedAt ? Math.round((Date.now() - sceneDrawingStartedAt) / 1000) : 0;
@@ -11393,6 +11433,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             let raw = '';
             let lastWasEmpty = false;
             let lastHadNoPanels = false;
+            let busySkips = 0;
             for (let attempt = 1; attempt <= 3; attempt++) {
                 let req = basePromptReq;
                 if (attempt > 1 && lastHadNoPanels) req = `${basePromptReq}\n\n[IMPORTANT: your previous reply had no PANEL lines. Output the storyboard RIGHT AWAY in the required format: CAST:, then PANEL1:, PANEL2:, PANEL3: (PANEL4: if 4 frames are requested), each with English comma-separated tags, then the QUOTE lines. No reasoning, no explanations.]`;
@@ -11401,7 +11442,26 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const budget = lastWasEmpty ? 8192 : 4096;
                 // после пустого ответа основное подключение уже пробовало и с историей, и без — дальше сразу без истории
                 if (lastWasEmpty && !settings().imgPromptSource) req = SELF_CONTAINED_PROMPT_MARKER + req;
-                raw = await withBusy(isComicMode ? '💬 Модель составляет раскадровку комикса и проверяет реплики…' : '🎬 Модель составляет промпт для картинки…', () => quietGenerateImagePrompt(req, budget));
+                if (busy) {
+                    say('Жду, пока блокнот закончит обновление…');
+                    setStatus('Жду, пока блокнот закончит обновление…');
+                    if (!await nnbWaitNotBusy()) {
+                        toastr.warning('Блокнот всё ещё занят — попробуй нарисовать сцену позже.', '🎬 Сцена');
+                        return null;
+                    }
+                }
+                if (chatChanged()) return null;
+                let promptStarted = false;
+                raw = await withBusy(isComicMode ? '💬 Модель составляет раскадровку комикса и проверяет реплики…' : '🎬 Модель составляет промпт для картинки…', () => { promptStarted = true; return quietGenerateImagePrompt(req, budget); });
+                if (!promptStarted) {
+                    // блокнот снова занят (или чат закрыт) — ждём ещё, но не бесконечно
+                    if (++busySkips > 3 || !store()) {
+                        toastr.warning('Блокнот всё ещё занят — попробуй нарисовать сцену позже.', '🎬 Сцена');
+                        return null;
+                    }
+                    attempt--;
+                    continue;
+                }
                 lastPromptRaw = raw;
                 lastWasEmpty = !String(raw || '').trim();
                 if (!lastWasEmpty && !nnbPromptAnswerHasReasoning(raw, isComicMode)) break;
@@ -11970,6 +12030,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             cleanUrlMap: prevCleanMap,
             pageMetaMap: prevPageMetaMap,
         };
+        if (chatChanged()) return null;
         st.lastSceneMeta = sceneMeta;
         if (!Array.isArray(st.scenes)) st.scenes = [];
         // Сохраняем все сгенерированные варианты без автоудаления, чтобы можно было спокойно сравнить и выбрать лучший (а лишние удалить вручную кнопкой)!
@@ -11978,7 +12039,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
         if (st.scenes.length > 120) st.scenes.shift();
         await ctx().saveMetadata();
         renderPanel();
-        return { url, sceneMeta };
+        if (chatChanged()) return null;
+        return { url, sceneMeta, chatId: startChatId };
     } catch (err) {
         if (nnbIsStopError(err)) { logImageDiag('⏹ Рисование остановлено вручную'); return null; }
         console.warn('[npc_notebook] scene', err);
@@ -11994,13 +12056,23 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
     }
 }
 
-async function attachToLastMessage(url, mesId, sceneMeta = null, silentToast = false) {
+function nnbIsOwnSceneMedia(x, scene) {
+    if (!x) return false;
+    if (x.nnb === true) return true;
+    if (x.url && (x.url === scene?.url || (Array.isArray(scene?.history) && scene.history.includes(x.url)))) return true;
+    // старые вложения блокнота (до метки nnb): своя подпись «Сцена…» / «Комикс…» + source 'generated'
+    return x.source === 'generated' && /^(?:Сцена|Комикс)/.test(String(x.title || ''));
+}
+
+async function attachToLastMessage(url, mesId, sceneMeta = null, silentToast = false, expectedChatId = undefined) {
+    if (expectedChatId !== undefined && ctx().chatId !== expectedChatId) return;
     const c = ctx();
     for (let i = Number.isInteger(mesId) ? mesId : c.chat.length - 1; i >= 0; i--) {
         const m = c.chat[i];
         if (!m || m.is_system) continue;
         m.extra = m.extra || {};
         const oldScene = m.extra.nnbScene || {};
+        const ownMedia = new Set((Array.isArray(m.extra.media) ? m.extra.media : []).filter(x => nnbIsOwnSceneMedia(x, oldScene)));
         let prevHistory;
         if (sceneMeta?.replaceHistory && Array.isArray(sceneMeta.history) && sceneMeta.history.length > 0) {
             prevHistory = [...sceneMeta.history];
@@ -12057,9 +12129,9 @@ async function attachToLastMessage(url, mesId, sceneMeta = null, silentToast = f
             // а в DOM-массиве m.extra.media держим только 1 активный выбранный кадр (плюс не-наши вложения),
             // чтобы Таверна не рендерила в чате десятки тяжёлых скрытых DOM-галерей одновременно!
             const nonNnbMedia = Array.isArray(m.extra.media)
-                ? m.extra.media.filter(x => x && x.source !== 'generated' && !String(x.title || '').startsWith('Сцена') && !String(x.title || '').startsWith('Комикс'))
+                ? m.extra.media.filter(x => !ownMedia.has(x))
                 : [];
-            m.extra.media = [...nonNnbMedia, { url, type: 'image', title: 'Сцена', source: 'generated' }];
+            m.extra.media = [...nonNnbMedia, { url, type: 'image', title: 'Сцена', source: 'generated', nnb: true }];
             m.extra.media_index = m.extra.media.length - 1;
             m.extra.media_display = 'inline';
         } else {
@@ -12093,6 +12165,7 @@ function albumItems(st) {
 }
 // Окно просмотра иллюстрации сцены с кнопками ◀ и ▶ (стрелка вправо на последнем кадре сразу делает ещё одну генерацию по тому же промпту прямо в этом окне!)
 async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
+    const expectedChatId = ctx().chatId;
     const c = ctx();
     const st = store();
     if (!st) return;
@@ -12125,6 +12198,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
     let generatingMore = false;
 
     const renderViewer = () => {
+        if (ctx().chatId !== expectedChatId) return;
         el.empty();
         meta = getMeta() || meta;
         if (!Array.isArray(meta.history) || !meta.history.length) {
@@ -12147,7 +12221,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             const prevUrl = meta.history[curIdx - 1];
             meta.url = prevUrl;
             if (Number.isInteger(targetIdx)) {
-                await attachToLastMessage(prevUrl, targetIdx, meta, true);
+                await attachToLastMessage(prevUrl, targetIdx, meta, true, expectedChatId);
             }
             renderViewer();
         });
@@ -12157,7 +12231,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             const img = $('<img alt="Сцена" style="max-height:62vh; max-width:100%; border-radius:12px; object-fit:contain; cursor:pointer; box-shadow:0 4px 18px rgba(0,0,0,0.35);">')
                 .attr('src', curUrl)
                 .attr('title', 'Нажми, чтобы открыть картинку в новой вкладке')
-                .on('click', () => window.open(curUrl, '_blank'));
+                .on('click', () => nnbOpenImageFull(curUrl));
             imgBox.append(img);
         }
         if (generatingMore) {
@@ -12176,12 +12250,12 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
         </div>`);
 
         const triggerRightAction = async () => {
-            if (generatingMore) return;
+            if (generatingMore || ctx().chatId !== expectedChatId) return;
             if (!isLast) {
                 const nextUrl = meta.history[curIdx + 1];
                 meta.url = nextUrl;
                 if (Number.isInteger(targetIdx)) {
-                    await attachToLastMessage(nextUrl, targetIdx, meta, true);
+                    await attachToLastMessage(nextUrl, targetIdx, meta, true, expectedChatId);
                 }
                 renderViewer();
                 return;
@@ -12197,8 +12271,13 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
                     meta.prompt = res.sceneMeta?.prompt || meta.prompt;
                     meta.desc = res.sceneMeta?.desc || meta.desc;
                     if (Number.isInteger(targetIdx)) {
-                        await attachToLastMessage(res.url, targetIdx, meta, true);
+                        await attachToLastMessage(res.url, targetIdx, meta, true, expectedChatId);
                     }
+                }
+            } catch (e) {
+                if (!nnbIsStopError(e)) {
+                    console.error('[npc_notebook] scene viewer', e);
+                    toastr.error(`Не удалось добавить вариант сцены: ${escapeHtml(e?.message || e)}`, '🎬 Сцена', { escapeHtml: false });
                 }
             } finally {
                 generatingMore = false;
@@ -12214,10 +12293,10 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
         const bar = $('<div style="display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin:8px 0;"></div>');
         meta.history.forEach((hUrl, hIdx) => {
             const thumbBtn = $(`<div class="menu_button ${hIdx === curIdx ? 'nnb-btn-primary' : ''}" style="padding:3px 10px; font-size:0.82em; margin:0;">Вариант ${hIdx + 1}</div>`).on('click', async () => {
-                if (generatingMore) return;
+                if (generatingMore || ctx().chatId !== expectedChatId) return;
                 meta.url = hUrl;
                 if (Number.isInteger(targetIdx)) {
-                    await attachToLastMessage(hUrl, targetIdx, meta, true);
+                    await attachToLastMessage(hUrl, targetIdx, meta, true, expectedChatId);
                 }
                 renderViewer();
             });
@@ -12226,7 +12305,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
         const moreBtn = $(`<div class="menu_button nnb-btn-primary" style="padding:4px 12px; font-size:0.84em; margin:0; ${generatingMore ? 'opacity:0.5; pointer-events:none;' : ''}" title="Сделать ещё одну генерацию по тому же промпту прямо в этом окне">
             <i class="fa-solid fa-rotate-right"></i> Ещё генерация по этому промпту ▶
         </div>`).on('click', async () => {
-            if (generatingMore) return;
+            if (generatingMore || ctx().chatId !== expectedChatId) return;
             generatingMore = true;
             renderViewer();
             try {
@@ -12235,8 +12314,13 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
                     if (!meta.history.includes(res.url)) meta.history.push(res.url);
                     meta.url = res.url;
                     if (Number.isInteger(targetIdx)) {
-                        await attachToLastMessage(res.url, targetIdx, meta, true);
+                        await attachToLastMessage(res.url, targetIdx, meta, true, expectedChatId);
                     }
+                }
+            } catch (e) {
+                if (!nnbIsStopError(e)) {
+                    console.error('[npc_notebook] scene viewer', e);
+                    toastr.error(`Не удалось добавить вариант сцены: ${escapeHtml(e?.message || e)}`, '🎬 Сцена', { escapeHtml: false });
                 }
             } finally {
                 generatingMore = false;
@@ -12259,7 +12343,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
         el.append(promptDet);
 
         const botRow = $('<div class="nnb-pop-row nnb-pop-links" style="margin-top:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;"></div>');
-        botRow.append($('<div class="menu_button"><i class="fa-solid fa-up-right-and-down-left-from-center"></i> Открыть в полном размере</div>').on('click', () => window.open(curUrl, '_blank')));
+        botRow.append($('<div class="menu_button"><i class="fa-solid fa-up-right-and-down-left-from-center"></i> Открыть в полном размере</div>').on('click', () => nnbOpenImageFull(curUrl)));
         if (meta?.comicOpts?.enabled || (Array.isArray(meta?.history) && meta.history.length > 1)) {
             botRow.append($('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-rotate"></i> Новый промпт только для этой страницы</div>').on('click', async () => {
                 closePopupOf(el);
@@ -12399,12 +12483,12 @@ async function offloadAllBase64InChatAndMeta(st) {
                 if (sc && sc.url && m.extra.media.length > 1) {
                     if (!Array.isArray(sc.history)) sc.history = [sc.url];
                     m.extra.media.forEach(med => {
-                        if (med?.url && (med.source === 'generated' || String(med.title || '').startsWith('Сцена')) && !sc.history.includes(med.url)) {
+                        if (med?.url && nnbIsOwnSceneMedia(med, sc) && !sc.history.includes(med.url)) {
                             sc.history.push(med.url);
                         }
                     });
-                    const nonNnb = m.extra.media.filter(x => x && x.source !== 'generated' && !String(x.title || '').startsWith('Сцена') && !String(x.title || '').startsWith('Комикс'));
-                    const newMedia = [...nonNnb, { url: sc.url, type: 'image', title: 'Сцена', source: 'generated' }];
+                    const nonNnb = m.extra.media.filter(x => !nnbIsOwnSceneMedia(x, m.extra.nnbScene));
+                    const newMedia = [...nonNnb, { url: sc.url, type: 'image', title: 'Сцена', source: 'generated', nnb: true }];
                     if (newMedia.length < m.extra.media.length) {
                         m.extra.media = newMedia;
                         m.extra.media_index = m.extra.media.length - 1;
@@ -12502,6 +12586,7 @@ async function cleanupBloatedAlbumAndChat(st) {
         if (!m || !m.extra) return;
         const sc = m.extra.nnbScene;
         if (sc && sc.url) {
+            const ownMedia = new Set((Array.isArray(m.extra.media) ? m.extra.media : []).filter(x => nnbIsOwnSceneMedia(x, sc)));
             chosenUrls.add(sc.url);
             if (Array.isArray(sc.history) && sc.history.length > 1) {
                 // Если в истории поста лежит многостраничная глава манхвы (разные кусочки поста chunkIndex в pageMetaMap),
@@ -12536,8 +12621,14 @@ async function cleanupBloatedAlbumAndChat(st) {
                 sc.history = nextHist.length ? nextHist : [sc.url];
             }
             if (Array.isArray(m.extra.media) && m.extra.media.length > 1) {
-                m.extra.media = m.extra.media.filter(x => x.url === sc.url || x.source !== 'generated');
+                m.extra.media = m.extra.media.filter(x => x?.url === sc.url || !ownMedia.has(x));
                 m.extra.media_index = Math.max(0, m.extra.media.length - 1);
+            }
+            const keptUrls = new Set([sc.url, ...(sc.history || [])]);
+            for (const key of ['pageMetaMap', 'cleanUrlMap']) {
+                if (sc[key] && typeof sc[key] === 'object') {
+                    for (const url of Object.keys(sc[key])) if (!keptUrls.has(url)) delete sc[key][url];
+                }
             }
             activeSceneByMes.set(idx, {
                 url: sc.url,
@@ -12592,7 +12683,7 @@ async function showAlbumItem(item) {
     el.append($('<div class="nnb-look-title" style="margin-top:8px;"></div>').text([item.title, item.date ? formatDate(item.date) : ''].filter(Boolean).join(' · ')));
     if (item.text) el.append($('<div class="nnb-pop-sub"></div>').text(item.text.length > 350 ? item.text.slice(0, 350) + '…' : item.text));
     const row = $('<div class="nnb-pop-row nnb-pop-links" style="margin-top:10px; display:flex; gap:8px; flex-wrap:wrap; justify-content:space-between;"></div>');
-    row.append($('<div class="menu_button"><i class="fa-solid fa-up-right-and-down-left-from-center"></i> Открыть в полном размере</div>').on('click', () => window.open(item.url, '_blank')));
+    row.append($('<div class="menu_button"><i class="fa-solid fa-up-right-and-down-left-from-center"></i> Открыть в полном размере</div>').on('click', () => nnbOpenImageFull(item.url)));
     if (item.kind === 'scene' && st?.scenes?.[item.ref]) {
         row.append($('<div class="menu_button"><i class="fa-solid fa-sliders"></i> Варианты и промпт сцены</div>').on('click', () => {
             closePopupOf(el);
@@ -12672,7 +12763,7 @@ async function redrawSceneBySamePrompt(mesId, customMeta = null) {
         try { toastr.clear(note); } catch (e) { /* ignore */ }
     }
     if (res?.url) {
-        await attachToLastMessage(res.url, mesId, res.sceneMeta);
+        await attachToLastMessage(res.url, mesId, res.sceneMeta, false, res.chatId);
     }
 }
 
@@ -12680,6 +12771,7 @@ async function redrawSceneBySamePrompt(mesId, customMeta = null) {
 let _chapterDrawStatus = '';
 
 async function showScenePopup(mesId, forceAsk = false) {
+    const startChatId = ctx().chatId;
     if (!Number.isInteger(mesId)) mesId = undefined;
     if (sceneDrawing || multiPageKeepAliveActive) {
         const prog = _chapterDrawStatus ? ` (${_chapterDrawStatus})` : '';
@@ -12687,7 +12779,7 @@ async function showScenePopup(mesId, forceAsk = false) {
     }
     const existingMeta = findSavedSceneMeta(mesId);
     const choice = await askSceneCameraMode(existingMeta, forceAsk, mesId);
-    if (!choice) return;
+    if (!choice || ctx().chatId !== startChatId) return;
     if (sceneDrawing || multiPageKeepAliveActive) {
         const prog = _chapterDrawStatus ? ` (${_chapterDrawStatus})` : '';
         return toastr.info(`⏳ Комикс/сцена уже рисуется${prog} — новый запуск отменён`, '🎬 Модель уже занята');
@@ -12723,6 +12815,7 @@ async function showScenePopup(mesId, forceAsk = false) {
         try {
             const stopEpoch0 = NNB_STOP.epoch;
             for (let i = 0; i < chunks.length; i++) {
+                if (ctx().chatId !== startChatId) return;
                 if (NNB_STOP.epoch !== stopEpoch0) { logImageDiag('⏹ Глава остановлена вручную'); break; }
                 const chObj = chunks[i];
                 const curSeg = getActiveSceneSegmentFromFullPost(chObj.text, fullRawMesForPassport);
@@ -12755,7 +12848,9 @@ async function showScenePopup(mesId, forceAsk = false) {
                 };
                 let pageRes = null;
                 for (let pageAttempt = 1; pageAttempt <= 4; pageAttempt++) {
+                    if (ctx().chatId !== startChatId) return;
                     pageRes = await drawScene(null, mesId, camMode, null, forcedCast, whisper, chunkComicOpts);
+                    if (ctx().chatId !== startChatId) return;
                     if (pageRes?.url || NNB_STOP.epoch !== stopEpoch0) break;
                     if (pageAttempt < 4) {
                         const waitSec = 5 + pageAttempt * 2;
@@ -12824,6 +12919,7 @@ async function showScenePopup(mesId, forceAsk = false) {
                     completedPages.push(pageRes);
                 }
             }
+            if (ctx().chatId !== startChatId) return;
             if (completedPages.length > 0) {
                 if (cInit.chat?.[tIdxInit]?.extra?.nnbScene) {
                     cInit.chat[tIdxInit].extra.nnbScene.history = [];
@@ -12848,7 +12944,7 @@ async function showScenePopup(mesId, forceAsk = false) {
                     pageMetaMap: batchPageMetaMap,
                     inlineViewMode: 'vertical',
                 };
-                await attachToLastMessage(lastPr.url, mesId, combinedMeta, true);
+                await attachToLastMessage(lastPr.url, mesId, combinedMeta, true, startChatId);
                 delete combinedMeta.replaceHistory;
                 toastr.success(`Готова глава манхвы из ${completedPages.length} страниц! Все страницы выложены сверху вниз под постом.`, '📚 Глава манхвы', { timeOut: 7000 });
             }
@@ -12883,7 +12979,7 @@ async function showScenePopup(mesId, forceAsk = false) {
         try { toastr.clear(note); } catch (e) { /* ignore */ }
     }
     if (res?.url) {
-        await attachToLastMessage(res.url, mesId, res.sceneMeta);
+        await attachToLastMessage(res.url, mesId, res.sceneMeta, false, res.chatId);
     }
 }
 
@@ -12959,7 +13055,7 @@ async function drawNextComicChunkPage(mesId, baseSceneMeta) {
         try { toastr.clear(note); } catch (e) { /* ignore */ }
     }
     if (res?.url) {
-        await attachToLastMessage(res.url, targetIdx, res.sceneMeta);
+        await attachToLastMessage(res.url, targetIdx, res.sceneMeta, false, res.chatId);
         toastr.success(`Страница ${nextIdx + 1} из ${chunks.length} готова и добавлена к посту!`, '📖 Манхва');
     }
 }
@@ -13059,20 +13155,46 @@ async function downloadAllPagesAsSingleVerticalStrip(mesId, sceneMeta, useCleanU
     const gap = 16;
     const heights = loaded.map(im => Math.round((im.naturalHeight || 1680) * (W / (im.naturalWidth || 1200))));
     const totalH = heights.reduce((a, b) => a + b, 0) + gap * (loaded.length - 1);
-    const cv = document.createElement('canvas');
-    cv.width = W;
-    cv.height = totalH;
-    const ctx2d = cv.getContext('2d');
-    ctx2d.fillStyle = '#141218';
-    ctx2d.fillRect(0, 0, W, totalH);
-    let curY = 0;
+    const parts = [];
+    let pages = [];
+    let partH = 0;
     for (let i = 0; i < loaded.length; i++) {
-        ctx2d.drawImage(loaded[i], 0, curY, W, heights[i]);
-        curY += heights[i] + gap;
+        const h = Math.min(16000, heights[i]);
+        if (pages.length && partH + gap + h > 16000) {
+            parts.push({ pages, height: partH });
+            pages = [];
+            partH = 0;
+        }
+        if (pages.length) partH += gap;
+        pages.push({ image: loaded[i], height: h, width: W * h / heights[i] });
+        partH += h;
     }
-    const scrollDataUrl = cv.toDataURL('image/jpeg', 0.94);
-    await triggerBrowserDownloadUrl(scrollDataUrl, `manhwa_full_chapter_post${Number.isInteger(mesId) ? mesId : 0}_${loaded.length}pages.jpg`);
-    toastr.success(`Вся глава (${loaded.length} стр.) склеена и скачана одним файлом!`, '📥 Манхва скачана');
+    if (pages.length) parts.push({ pages, height: partH });
+    try {
+        for (let i = 0; i < parts.length; i++) {
+            const cv = document.createElement('canvas');
+            cv.width = W;
+            cv.height = parts[i].height;
+            const ctx2d = cv.getContext('2d');
+            if (!ctx2d) throw new Error('Браузер не смог создать холст');
+            ctx2d.fillStyle = '#141218';
+            ctx2d.fillRect(0, 0, W, cv.height);
+            let curY = 0;
+            for (const page of parts[i].pages) {
+                ctx2d.drawImage(page.image, (W - page.width) / 2, curY, page.width, page.height);
+                curY += page.height + gap;
+            }
+            const scrollDataUrl = cv.toDataURL('image/jpeg', 0.94);
+            if (!scrollDataUrl || scrollDataUrl === 'data:,') throw new Error('Браузер вернул пустую картинку');
+            const suffix = totalH > 16000 ? `_part${i + 1}` : '';
+            await triggerBrowserDownloadUrl(scrollDataUrl, `manhwa_full_chapter_post${Number.isInteger(mesId) ? mesId : 0}_${loaded.length}pages${suffix}.jpg`);
+            cv.width = cv.height = 0;
+        }
+        toastr.success(`Глава (${loaded.length} стр.) склеена и скачана: файлов — ${parts.length}!`, '📥 Манхва скачана');
+    } catch (e) {
+        console.error('[npc_notebook] vertical strip', e);
+        toastr.error(`Не удалось склеить главу: ${escapeHtml(e?.message || e)}. Попробуй скачать страницы по отдельности.`, '📥 Манхва', { escapeHtml: false });
+    }
 }
 
 function formatQuotesForEditorText(quotes) {
@@ -13085,6 +13207,7 @@ function formatQuotesForEditorText(quotes) {
 }
 
 async function editQuotesForSpecificPageUrl(mesId, sceneMeta, targetUrl) {
+    const expectedChatId = ctx().chatId;
     if (!sceneMeta || !targetUrl) return;
     const curPageMeta = sceneMeta.pageMetaMap?.[targetUrl] || null;
     const activeComicOptsForSlide = curPageMeta?.comicOpts || sceneMeta.comicOpts;
@@ -13109,7 +13232,7 @@ async function editQuotesForSpecificPageUrl(mesId, sceneMeta, targetUrl) {
         const idxInHist = Array.isArray(sceneMeta.history) ? sceneMeta.history.indexOf(targetUrl) : -1;
         if (idxInHist >= 0) sceneMeta.history[idxInHist] = baseCleanUrl;
         if (sceneMeta.url === targetUrl) sceneMeta.url = baseCleanUrl;
-        await attachToLastMessage(sceneMeta.url || baseCleanUrl, mesId, sceneMeta, true);
+        await attachToLastMessage(sceneMeta.url || baseCleanUrl, mesId, sceneMeta, true, expectedChatId);
         toastr.info('Показана чистая версия страницы без облачков текста', '💬 Текст страницы');
         return;
     }
@@ -13127,7 +13250,7 @@ async function editQuotesForSpecificPageUrl(mesId, sceneMeta, targetUrl) {
     if (idxInHist >= 0) sceneMeta.history[idxInHist] = savedUrl;
     if (sceneMeta.url === targetUrl) sceneMeta.url = savedUrl;
     sceneMeta.replaceHistory = true;
-    await attachToLastMessage(sceneMeta.url || savedUrl, mesId, sceneMeta, true);
+    await attachToLastMessage(sceneMeta.url || savedUrl, mesId, sceneMeta, true, expectedChatId);
     delete sceneMeta.replaceHistory;
     toastr.success('Облачка речи, мыслей и описания обновлены на этой странице!', '💬 Текст манхвы');
 }
@@ -13197,7 +13320,7 @@ async function rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targetUrl, rege
         sceneMeta.cleanUrlMap = { ...(sceneMeta.cleanUrlMap || {}), ...(res.sceneMeta?.cleanUrlMap || {}) };
         sceneMeta.url = res.url;
         sceneMeta.replaceHistory = true;
-        await attachToLastMessage(res.url, mesId, sceneMeta, true);
+        await attachToLastMessage(res.url, mesId, sceneMeta, true, res.chatId);
         delete sceneMeta.replaceHistory;
         toastr.success(`Страница ${pageNum} успешно обновлена на своём месте в ленте!`, '🔄 Страница обновлена');
     }
@@ -13239,7 +13362,7 @@ async function openManhwaVerticalReaderModal(mesId, sceneMeta) {
         const initSrc = (modalCleanMode && cleanU) ? cleanU : u;
         const chBadge = (pMeta?.comicOpts?.chunkTotal > 1) ? ` · Кусочек #${(Number(pMeta.comicOpts.chunkIndex) || 0) + 1} из ${pMeta.comicOpts.chunkTotal}` : '';
         pageCard.append($('<div style="font-size:0.8em; font-weight:700; opacity:0.8; margin-bottom:4px;"></div>').text(`Страница ${idx + 1} из ${urls.length}${chBadge}`));
-        const im = $('<img alt="" style="width:100%; height:auto; border-radius:10px; box-shadow:0 4px 18px rgba(0,0,0,0.35); cursor:pointer;">').attr('src', initSrc).on('click', function () { window.open($(this).attr('src') || u, '_blank'); });
+        const im = $('<img alt="" style="width:100%; height:auto; border-radius:10px; box-shadow:0 4px 18px rgba(0,0,0,0.35); cursor:pointer;">').attr('src', initSrc).on('click', function () { nnbOpenImageFull($(this).attr('src') || u); });
         modalImgs.push({ im, letteredUrl: u, cleanUrl: cleanU });
         pageCard.append(im);
         stripWrap.append(pageCard);
@@ -13481,7 +13604,7 @@ function visualPicker({ kind, items, title, label, onPick, field, failField, a, 
         }
         const redraw = $('<div class="nnb-icon-btn fa-solid fa-palette" title="Перерисовать по тому же промпту (предыдущая картинка тоже сохранится!)" tabindex="0"></div>').on('click', () => { wait(); ensurePicture(kind, !drawingKind[kind], render); });
         head.append(redraw);
-        if (url) head.append($('<div class="nnb-icon-btn fa-solid fa-up-right-and-down-left-from-center" title="Во весь экран" tabindex="0"></div>').on('click', () => window.open(url, '_blank')));
+        if (url) head.append($('<div class="nnb-icon-btn fa-solid fa-up-right-and-down-left-from-center" title="Во весь экран" tabindex="0"></div>').on('click', () => nnbOpenImageFull(url)));
         box.append(head);
         const grid = $(`<div class="nnb-cards nnb-cards-${kind}${url ? ' nnb-carousel' : ' nnb-cards-text'}${layoutOf().rows === 2 ? ' nnb-grid22' : ''}"></div>`);
         const imgs = [];
@@ -13605,12 +13728,24 @@ function parseLooks(raw) {
     return out;
 }
 
+async function nnbGenerateFormatReply(prompt, maxTokens = 0) {
+    try { return await quietGenerate(prompt, maxTokens); }
+    catch (e) {
+        if (nnbIsStopError(e)) throw e;
+        throw new Error(`Модель не ответила — проверь подключение к модели: ${e?.message || e}`);
+    }
+}
+
+function nnbWarnModelFormat(raw, message, title) {
+    toastr.warning(String(raw ?? '').trim() ? message : 'Модель не ответила — проверь подключение к модели', title);
+}
+
 async function generateOutfits(st, occasion, exclude = []) {
-    const raw = await quietGenerate(wardrobePrompt(st, occasion, exclude));
+    const raw = await nnbGenerateFormatReply(wardrobePrompt(st, occasion, exclude));
     st.lastRaw = String(raw ?? '');
     const looks = parseLooks(raw);
     if (looks.length < 2) {
-        toastr.warning('Модель не предложила образы по формату — загляни в «Последний ответ модели»', 'Блокнот рассказчика');
+        nnbWarnModelFormat(raw, 'Модель не предложила образы по формату — загляни в «Последний ответ модели»', 'Блокнот рассказчика');
         return false;
     }
     const bestApp = st.wardrobe.customAppearanceEn || looks.appearance || st.wardrobe.appearance || '';
@@ -13624,7 +13759,6 @@ async function promptGenerateNewOutfits(defaultOccasion = '') {
     if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
     const occasion = await askText('Под какой повод или сезон сгенерировать 5 новых образов? (Оставь пустым — модель поймёт по текущей сцене)', defaultOccasion);
     if (occasion === null) return;
-    st.wardrobe.active = null;
     const ok = await withBusy('👗 Модель придумывает 5 новых образов…', s2 => generateOutfits(s2, occasion.trim()));
     if (ok) presentLooks();
 }
@@ -13950,7 +14084,7 @@ function renderActiveWornBanner(st, onRefresh) {
     const lookImgItem = a.look.image ? a.look : closetMatch;
     if (lookImgItem?.image) {
         const th = lookThumb(lookImgItem, '76px', '110px').attr('title', 'Нажми, чтобы открыть полный лист образов');
-        th.css('cursor', 'pointer').on('click', () => window.open(lookImgItem.image, '_blank'));
+        th.css('cursor', 'pointer').on('click', () => nnbOpenImageFull(lookImgItem.image));
         visualsRow.append(th);
     }
     acList.forEach(ac => {
@@ -13958,7 +14092,7 @@ function renderActiveWornBanner(st, onRefresh) {
         const imgObj = ac.image ? ac : boxMatch;
         if (imgObj?.image) {
             const fth = findThumb(imgObj, '62px').attr('title', `${ac.title} (нажми, чтобы открыть картинку)`);
-            fth.css('cursor', 'pointer').on('click', () => window.open(imgObj.image, '_blank'));
+            fth.css('cursor', 'pointer').on('click', () => nnbOpenImageFull(imgObj.image));
             visualsRow.append(fth);
         }
     });
@@ -14821,11 +14955,11 @@ async function runGachaRoll(mode = 'items', hint = '') {
     const rarities = rollGacha(st.gacha);
     const statusText = mode === 'choices' ? '🎰 Модель придумывает варианты…' : '🎰 Крутим удачу…';
     const ok = await withBusy(statusText, async s2 => {
-        const raw = await quietGenerate(gachaPrompt(s2, rarities, hint, mode));
+        const raw = await nnbGenerateFormatReply(gachaPrompt(s2, rarities, hint, mode));
         s2.lastRaw = String(raw ?? '');
         const { place, items } = parseGacha(raw, rarities);
         if (items.length < 2) {
-            toastr.warning('Модель не выложила варианты по формату — загляни в «Последний ответ модели»', '🎰 Гача');
+            nnbWarnModelFormat(raw, 'Модель не выложила варианты по формату — загляни в «Последний ответ модели»', '🎰 Гача');
             return false;
         }
         s2.gacha.spins.push(ctx().chat.length);
@@ -14867,7 +15001,7 @@ async function showGachaPopup() {
         : 'Бери, что приглянулось, — можно несколько. Остальное уйдёт другим.'));
     const pick = async i => {
         if (a.options[i]?.taken) return;
-        await chooseFind(i);
+        if (!await chooseFind(i)) return;
         el.find('.nnb-card-pick').eq(i).addClass('nnb-taken');
         leave.html('<i class="fa-solid fa-check"></i> Готово');
         if (playNowBtn) playNowBtn.show();
@@ -14943,7 +15077,8 @@ async function chooseFind(i) {
     const st = store();
     const a = st?.gacha.active;
     const x = a?.options[i];
-    if (!x) return;
+    if (!x || x.taken) return false;
+    try {
     if (!a.spin) a.spin = Date.now();
     x.taken = true;
     const isChoices = a.mode === 'choices';
@@ -14975,7 +15110,7 @@ async function chooseFind(i) {
         await commit();
         const r = rarityOf(x.rarity);
         toastr.success(`${r.icon} ${escapeHtml(r.name)}: «${escapeHtml(x.title)}» — выбрано для сюжета!`, '✨ Варианты', { escapeHtml: false, timeOut: 7000 });
-        return;
+        return true;
     }
 
     const singleGachaUrl = (x.isSingleImage && x.image) ? x.image : (Array.isArray(a.individualGachaImages) && a.individualGachaImages[i]) ? a.individualGachaImages[i] : '';
@@ -14997,7 +15132,7 @@ async function chooseFind(i) {
         if (st.wallet.balance < cost) {
             if (!confirm(`В кошельке ${formatMoney(st.wallet.balance, st)}, а «${x.title}» стоит ${formatMoney(cost, st)}. Всё равно купить (кошелёк уйдёт в 0)?`)) {
                 x.taken = false;
-                return;
+                return false;
             }
             st.wallet.balance = 0;
         } else {
@@ -15033,6 +15168,14 @@ async function chooseFind(i) {
     await commit();
     const r = rarityOf(x.rarity);
     toastr.success(`${r.icon} ${escapeHtml(r.name)}: «${escapeHtml(x.title)}» — в личной шкатулке${escapeHtml(spentText)}. Можно выставить на прилавок в один клик!`, '🎰 Находки', { escapeHtml: false, timeOut: 7000 });
+    return true;
+    } catch (e) {
+        if (!nnbIsStopError(e)) {
+            console.error('[npc_notebook] chooseFind', e);
+            toastr.error(`Не удалось выбрать находку: ${escapeHtml(e?.message || e)}`, '🎰 Находки', { escapeHtml: false });
+        }
+        return false;
+    }
 }
 
 function gachaInjection(st, mode = 'all') {
@@ -15102,15 +15245,17 @@ function revealPrompt(st) {
 }
 
 async function revealOutfit(st) {
+    const startChatId = ctx().chatId;
     const a = st.wardrobe.active;
     if (!a || a.status !== 'worn') return false;
     const raw = await quietGenerate(revealPrompt(st));
+    if (ctx().chatId !== startChatId) return false;
     let result = '';
     for (const line of answerLines(raw)) {
         const m = line.match(/^RESULT\s*[:：—–-]\s*(.+)$/i);
         if (m) { result = m[1].trim().replace(/\]$/, ''); break; }
     }
-    const res = parseAndApply(raw.split('\n').filter(l => /STIMULUS|SCALE/i.test(l)).join('\n'));
+    const res = parseAndApply(raw.split('\n').filter(l => /STIMULUS|SCALE/i.test(l)).join('\n'), st);
     const entry = {
         occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects,
         result: result || 'Сцена прошла — каждый запомнил этот образ по-своему.',
@@ -15532,7 +15677,7 @@ async function showWardrobePopup() {
     });
 
     fullImgBtn.on('click', () => {
-        if (a.image) window.open(a.image, '_blank');
+        if (a.image) nnbOpenImageFull(a.image);
     });
 
     if (visual && !a.image && !a.imageFailed) {
@@ -15700,14 +15845,14 @@ async function seedMap(customHint = '') {
     }
     const statusMsg = hint ? `🗺 Модель придумывает место («${hint}»)…` : '🗺 Модель набрасывает карту…';
     const added = await withBusy(statusMsg, async st => {
-        const raw = await quietGenerate(mapSeedPrompt(st, hint));
+        const raw = await nnbGenerateFormatReply(mapSeedPrompt(st, hint));
         st.lastRaw = String(raw ?? '');
         const out = [];
         for (const line of String(raw || '').replace(/\*\*/g, '').split(/\r?\n/)) {
             const m = line.match(/^\s*MAP\s*[:：—–-]\s*(.+)$/i);
             if (m) { const pl = addPlace(st, m[1], hint ? 'user' : 'start'); if (pl) out.push(pl); }
         }
-        if (!out.length) toastr.warning('Модель не прислала места по формату — загляни в «Последний ответ модели»', '🗺 Карта');
+        if (!out.length) nnbWarnModelFormat(raw, 'Модель не прислала места по формату — загляни в «Последний ответ модели»', '🗺 Карта');
         else if (hint) toastr.success(`Добавлено на карту: ${out.map(p => `«${escapeHtml(p.title)}»`).join(', ')}`, '🗺 Карта', { escapeHtml: false });
         return out;
     });
@@ -15741,6 +15886,8 @@ async function finalizeTravel(pl, { skipDays = 0, companion = '' } = {}) {
         st.map.current = pl.id;
         st.map.enteredAt = ctx().chat?.length ?? 0;
     }
+    const isSolo = !companion || !companion.trim() || /^в одиночку$/i.test(companion.trim());
+    st.map.currentCompanion = isSolo ? 'solo' : companion.trim();
     await ctx().saveMetadata();
     updateInjection();
     renderPanel();
@@ -15750,8 +15897,6 @@ async function finalizeTravel(pl, { skipDays = 0, companion = '' } = {}) {
         ? (moved === 1 ? ' The next day has come.' : ` ${daysWord(moved)} passed.`) +
           (st.direction.time && st.time.date ? ` Now it is ${weekday(st.time.date)}, ${formatDate(st.time.date)}.` : '')
         : '';
-    const isSolo = !companion || !companion.trim() || /^в одиночку$/i.test(companion.trim());
-    st.map.currentCompanion = isSolo ? 'solo' : companion.trim();
     const mainCharCandidates = names.chars.length ? names.chars : [names.char];
     const companionHasMainChar = !isSolo && mainCharCandidates.some(cn => cn && (matchesCharacterName(cn, companion) || isNameMentionedInText(cn, companion)));
     const compText = isSolo ? ' Alone.' : ` Together with: ${companion.trim()}.`;
@@ -16668,6 +16813,11 @@ function renderWardrobe(st) {
             const extracted = await ensureHeroineAppearanceEnForNai(st, w.active);
             appInput.val(extracted || '');
             toastr.success('Теги внешности из анкеты Персоны переведены и закреплены для гардероба!', '👗 Гардероб');
+        } catch (e) {
+            if (!nnbIsStopError(e)) {
+                console.error('[npc_notebook] persona appearance', e);
+                toastr.error(`Не удалось получить теги Персоны: ${escapeHtml(e?.message || e)}`, '👗 Гардероб', { escapeHtml: false });
+            }
         } finally {
             btn.css({ opacity: 1, pointerEvents: 'auto' }).html('<i class="fa-solid fa-wand-magic-sparkles"></i> Взять из Персоны');
         }
@@ -16993,6 +17143,7 @@ async function processReplyTags() {
     }
 
     // 1. Process ACTIONS tags (<!--ACTIONS: ...-->, [ACTIONS: ...], or ACTIONS: ...)
+    const hadVisibleActionsText = /(?:\[\s*(?:ACTIONS|Варианты действий)|(?:^|\n)\s*ACTIONS\s*[:：])/i.test(msg.mes);
     const actMatch = msg.mes.match(/<!--\s*ACTIONS\s*[:：]\s*([\s\S]+?)\s*-->/i)
         || msg.mes.match(/\[\s*(?:ACTIONS|Варианты действий)\s*[:：]\s*([\s\S]+?)\s*\]/i)
         || msg.mes.match(/(?:^|\n)\s*(?:<!--\s*)?ACTIONS\s*[:：]\s*([\s\S]+?)(?:-->|$)/i);
@@ -17030,6 +17181,7 @@ async function processReplyTags() {
                 const rev = found.sellPrice;
                 st.wallet.balance = (st.wallet.balance || 0) + rev;
                 st.wardrobe.box = st.wardrobe.box.filter(y => y !== found);
+                counter.splice(counter.indexOf(found), 1);
                 if (st.direction.time && st.time.date) {
                     addEvent(st, st.time.date, `Продано с витрины: «${found.title}» за ${formatMoney(rev, st)}`);
                 }
@@ -17057,7 +17209,6 @@ async function processReplyTags() {
             if (pm) lastSparkMood = pm;
         }
     }
-    const hadVisibleActionsText = /(?:\[\s*(?:ACTIONS|Варианты действий)|(?:^|\n)\s*ACTIONS\s*[:：])/i.test(msg.mes);
     if (lastSparkVal !== null) {
         msg.mes = msg.mes.replace(sparkRegex, '').trimEnd();
         modified = true;
@@ -17750,7 +17901,7 @@ async function openHomeModal() {
             const img = $('<img alt="Комната" style="max-width:100%; max-height:360px; border-radius:12px; border:2px solid var(--SmartThemeQuoteColor, #8b78c4); box-shadow:0 4px 16px rgba(0,0,0,0.3); cursor:pointer;">')
                 .attr('src', home.image)
                 .attr('title', 'Нажми, чтобы открыть во весь экран')
-                .on('click', () => window.open(home.image, '_blank'));
+                .on('click', () => nnbOpenImageFull(home.image));
             imgWrap.append(img);
 
             const homeImgs = Array.isArray(home.images) && home.images.length ? home.images : [home.image];
@@ -17809,6 +17960,11 @@ async function openHomeModal() {
                     const ok = await drawHomeRoom(s2, false);
                     if (ok) toastr.success('Интерьер комнаты обновлён!', '🏠 Мой дом');
                 });
+            } catch (e) {
+                if (!nnbIsStopError(e)) {
+                    console.error('[npc_notebook] home image', e);
+                    toastr.error(`Не удалось обновить картинку комнаты: ${escapeHtml(e?.message || e)}`, '🏠 Мой дом', { escapeHtml: false });
+                }
             } finally {
                 try { toastr.clear(toastWait); } catch (e) { /* ignore */ }
             }
@@ -17996,6 +18152,12 @@ async function openHomeModal() {
 }
 
 // ===================== 💬 Заготовленные темы для разговора =====================
+function nnbRememberPastTopic(st, text) {
+    if (!Array.isArray(st.pastTopics)) st.pastTopics = [];
+    if (!st.pastTopics.includes(text)) st.pastTopics.push(text);
+    st.pastTopics = st.pastTopics.slice(-20);
+}
+
 async function generateTopicsNow() {
     const st = store();
     if (!st) return;
@@ -18004,7 +18166,7 @@ async function generateTopicsNow() {
         if (!Array.isArray(s2.pastTopics)) s2.pastTopics = [];
         (s2.topics || []).forEach(t => {
             const label = `«${t.title}» (${t.prompt.slice(0, 60)})`;
-            if (!s2.pastTopics.includes(label)) s2.pastTopics.push(label);
+            nnbRememberPastTopic(s2, label);
         });
         if (s2.pastTopics.length > 20) s2.pastTopics = s2.pastTopics.slice(-20);
 
@@ -18053,7 +18215,7 @@ IMPORTANT RULES (ANTI-BOREDOM):
 Reply with exactly 5 lines, no explanations, in Russian:
 TOPIC: a short topic title (2–4 words) | a lively line (and optionally a short action) on behalf of ${names.user}, without outer quotes]`;
 
-        const raw = await quietGenerate(prompt);
+        const raw = await nnbGenerateFormatReply(prompt);
         const newTopics = [];
         if (!s2.nextTopicId) s2.nextTopicId = 1;
         for (const line of answerLines(raw)) {
@@ -18072,6 +18234,7 @@ TOPIC: a short topic title (2–4 words) | a lively line (and optionally a short
             await commit();
             return true;
         }
+        nnbWarnModelFormat(raw, 'Модель ответила не по формату — загляни в «Последний ответ модели»', '💬 Темы разговора');
         return false;
     });
     if (ok) toastr.success('Сгенерированы 5 свежих тем для разговора!', '💬 Темы');
@@ -18100,7 +18263,7 @@ async function openTopicsPopup() {
                 closePopupOf(el);
                 chooseActionPrompt(t.prompt, false);
                 if (!Array.isArray(st.pastTopics)) st.pastTopics = [];
-                st.pastTopics.push(`«${t.title}» (${t.prompt.slice(0, 60)})`);
+                nnbRememberPastTopic(st, `«${t.title}» (${t.prompt.slice(0, 60)})`);
                 st.topics = (st.topics || []).filter(x => x.id !== t.id);
                 await commit();
                 toastr.info(`Тема «${escapeHtml(t.title)}» подставлена в поле ввода!`, '💬 Разговор', { escapeHtml: false });
@@ -18108,7 +18271,7 @@ async function openTopicsPopup() {
             const delBtn = $('<i class="fa-solid fa-xmark" title="Убрать эту тему" style="cursor:pointer; opacity:0.65; padding:4px;"></i>').on('click', async e => {
                 e.stopPropagation();
                 if (!Array.isArray(st.pastTopics)) st.pastTopics = [];
-                st.pastTopics.push(`«${t.title}» (${t.prompt.slice(0, 60)})`);
+                nnbRememberPastTopic(st, `«${t.title}» (${t.prompt.slice(0, 60)})`);
                 st.topics = (st.topics || []).filter(x => x.id !== t.id);
                 await commit();
                 renderTopics();
@@ -18205,7 +18368,7 @@ async function generateTrendsNow() {
 IMPORTANT: invent YOUR OWN fresh, plausible names and brands within the game world — do NOT copy literal examples from real social media! Don't spell out in advance how specific characters relate to them — who reacts how will come out in the scene itself.
 Reply with exactly 4 lines, no explanations (texts in Russian):
 TREND: category (Одежда|Еда|Коллекция|Увлечение) | trend name | what it is and why the city is buzzing about it now (1–2 sentences) | a short English description of how the item, clothing, dessert or attribute looks for the artist (no people or hands)]`;
-        const raw = await quietGenerate(prompt);
+        const raw = await nnbGenerateFormatReply(prompt);
         const newTrends = [];
         for (const line of answerLines(raw)) {
             const m = line.match(/^TREND\s*[:：—–-]\s*(.+)$/i);
@@ -18237,6 +18400,7 @@ TREND: category (Одежда|Еда|Коллекция|Увлечение) | tr
             }
             return true;
         }
+        nnbWarnModelFormat(raw, 'Модель ответила не по формату — загляни в «Последний ответ модели»', '🔥 Мода и тренды');
         return false;
     });
     if (ok) toastr.success('Тренды сезона обновлены (они также теперь влияют на гардероб)!', '🔥 Мода и тренды');
@@ -18299,7 +18463,7 @@ async function openTrendsModal() {
             if (tr.image) {
                 const th = findThumb(tr, '78px').css({ 'flex-shrink': '0', 'border-radius': '10px', cursor: 'pointer' })
                     .attr('title', 'Нажми, чтобы открыть общий лист во весь экран')
-                    .on('click', () => window.open(tr.image, '_blank'));
+                    .on('click', () => nnbOpenImageFull(tr.image));
                 card.append(th);
             }
             const rightCol = $('<div style="flex:1; min-width:0;"></div>');
@@ -21040,7 +21204,7 @@ ${nnbOutfitStyleRules(n.name)}
 FORMAT, exactly 5 lines:
 LOOK n: title in Russian | description in Russian, 1–2 sentences: every garment with colour and fabric, shoes, accessory | EN: English tags for the artist: every garment with its colour and fabric, shoes, accessory
 Reply with the 5 LOOK lines only.]`;
-    const raw = String(await quietGenerate(prompt, 2000) || '');
+    const raw = String(await nnbGenerateFormatReply(prompt, 2000) || '');
     const looks = [];
     for (const m of raw.matchAll(/^\s*\**\s*LOOK\s*\d+\s*\**\s*[:：.]\s*(.+)$/gim)) {
         const parts = m[1].replace(/\*\*/g, '').split('|').map(x => x.trim());
@@ -21050,7 +21214,9 @@ Reply with the 5 LOOK lines only.]`;
         const rest = parts.filter(p => p !== enPart);
         looks.push({ title: rest[0].replace(/^[«"]|[»"]$/g, ''), desc: rest.slice(1).join(' ').trim(), en, occasion, src: 'gen' });
     }
-    return looks.slice(0, 5);
+    const result = looks.slice(0, 5);
+    result.emptyResponse = !raw.trim();
+    return result;
 }
 
 // Картинка наряда героя: один герой в полный рост на простом фоне (как у героини, но с полом и внешностью NPC)
@@ -21092,7 +21258,7 @@ function nnbNpcRenderLookOptions(host, n, looks, opts = {}) {
         const card = $('<div class="nnb-note" style="padding:8px 10px; margin:6px 0; display:flex; gap:10px; align-items:flex-start;"></div>');
         const imgBox = $('<div style="flex:0 0 96px; width:96px; height:144px; border-radius:8px; overflow:hidden; background:color-mix(in srgb, var(--SmartThemeBorderColor) 25%, transparent); display:flex; align-items:center; justify-content:center; font-size:0.75em; opacity:0.85; cursor:zoom-in;"></div>');
         if (lk.image) imgBox.append($('<img style="width:100%; height:100%; object-fit:cover;">').attr('src', lk.image));
-        imgBox.on('click', () => { if (lk.image) window.open(lk.image, '_blank'); });
+        imgBox.on('click', () => { if (lk.image) nnbOpenImageFull(lk.image); });
         imgs[i] = imgBox;
         const body = $('<div style="flex:1; min-width:0;"></div>');
         body.append($('<div style="font-weight:700;"></div>').text(lk.title));
@@ -21215,11 +21381,12 @@ async function openNpcMassOutfitPopup(preset = {}) {
                 const h = chosen[k];
                 status.text(`👔 Подбираю наряды: ${h.name} (${k + 1} из ${chosen.length})…`);
                 let looks = [];
-                try { looks = await nnbNpcGenerateLooks(st, h, String(occ.val() || '').trim()); } catch (e) { if (nnbIsStopError(e)) throw e; looks = []; }
+                let lookError = '';
+                try { looks = await nnbNpcGenerateLooks(st, h, String(occ.val() || '').trim()); } catch (e) { if (nnbIsStopError(e)) throw e; lookError = String(e?.message || e); }
                 const sec = $('<details class="nnb-note" style="margin:8px 0; padding:6px 10px;" open><summary style="font-weight:700; cursor:pointer;"></summary><div></div></details>');
                 sec.find('summary').text(`👤 ${h.name}`);
                 results.append(sec);
-                if (looks.length < 2) { sec.find('div').first().text('Модель не предложила наряды по формату — открой карточку героя и нажми «✨ 5 вариантов».'); continue; }
+                if (looks.length < 2) { sec.find('div').first().text(lookError || (looks.emptyResponse ? 'Модель не ответила — проверь подключение к модели' : 'Модель не предложила наряды по формату — открой карточку героя и нажми «✨ 5 вариантов».')); continue; }
                 const r = nnbNpcRenderLookOptions(sec.find('div').first(), h, looks, { onWorn: () => sec.prop('open', false) });
                 jobs.push(...r.jobs);
                 if (!imgChk.find('input').prop('checked')) r.markNoImages();
@@ -21249,7 +21416,7 @@ function nnbNpcWardrobeBox(n, rerender) {
         const radio = $('<input type="radio" style="margin-top:4px;">').prop('checked', w.activeId === l.id);
         radio.attr('name', `nnb_npcw_${String(n.id ?? 'mc')}`);
         radio.on('change', async () => { nnbNpcWear(n, l.id); await commit(); updateInjection(); rerender(); });
-        if (l.image) row.append($('<img style="width:44px; height:66px; object-fit:cover; border-radius:6px; cursor:zoom-in; flex:0 0 auto;">').attr('src', l.image).on('click', () => window.open(l.image, '_blank')));
+        if (l.image) row.append($('<img style="width:44px; height:66px; object-fit:cover; border-radius:6px; cursor:zoom-in; flex:0 0 auto;">').attr('src', l.image).on('click', () => nnbOpenImageFull(l.image)));
         const txt = $('<div style="flex:1; font-size:0.9em;"></div>');
         txt.append($('<b></b>').text(l.title), $('<span></span>').text(l.desc ? ` — ${l.desc}` : ''));
         if (!l.en) txt.append('<div class="nnb-pop-sub" style="margin:0; font-size:0.8em;">⏳ теги для картинок допишутся при первом рисовании</div>');
@@ -21293,7 +21460,8 @@ function nnbNpcWardrobeBox(n, rerender) {
         if (occ === null) return;
         if (busy) return toastr.info('Блокнот сейчас занят — попробуй через минуту', '👔 Гардероб');
         const looks = await withBusy(`👔 Подбираю наряды для ${n.name}…`, () => nnbNpcGenerateLooks(st, n, occ.trim()));
-        if (!looks || looks.length < 2) return toastr.warning('Модель не предложила наряды по формату — попробуй ещё раз', '👔 Гардероб');
+        if (!looks) return;
+        if (looks.length < 2) return toastr.warning(looks.emptyResponse ? 'Модель не ответила — проверь подключение к модели' : 'Модель не предложила наряды по формату — попробуй ещё раз', '👔 Гардероб');
         await nnbNpcPickLookPopup(n, looks, { images: wantImages() });
         rerender();
     }));
@@ -21663,6 +21831,11 @@ async function openNpcCardPopup(n) {
                     autoFitArea(appEnInp[0]);
                     await commit();
                     toastr.success(`Теги Danbooru для «${escapeHtml(n.name)}» сохранены!`, '🎨 Внешность NovelAI', { escapeHtml: false });
+                }
+            } catch (e) {
+                if (!nnbIsStopError(e)) {
+                    console.error('[npc_notebook] detectCanon', e);
+                    toastr.error(`Не удалось найти теги: ${escapeHtml(e?.message || e)}`, '🎨 Внешность NovelAI', { escapeHtml: false });
                 }
             } finally {
                 detectCanonBtn.css({ opacity: 1, pointerEvents: 'auto' }).html('<i class="fa-solid fa-wand-magic-sparkles"></i> 🔍 Найти канон Danbooru / теги');
@@ -22173,7 +22346,7 @@ Write a detailed chronicle in Russian in 4 extensive sections with exactly these
 
 // Номера сообщений (когда что появилось) после переезда или удаления сообщений могут указывать «в будущее» нового чата —
 // тогда находка гачи висит в подсказке вечно, напоминания не стареют и т.п. Такие номера считаем старыми (0).
-const NNB_MSG_INDEX_KEYS = new Set(['at', 'closedAt', 'dripAt', 'dayStartedAtMsg', 'idx', 'enteredAt', 'untilMsg']);
+const NNB_MSG_INDEX_KEYS = new Set(['at', 'closedAt', 'dripAt', 'dayStartedAtMsg', 'idx', 'enteredAt']);
 function nnbRebaseMessageIndexes(st, len) {
     let changed = 0;
     const walk = (o, depth) => {
@@ -22216,6 +22389,7 @@ async function applyMigrationPackageToCurrentChat(pkg, insertBridgeMessage = tru
     if (restored.mainCharCard) restored.mainCharCard.locked = true;
     restored.lastThinkAt = c.chat?.length ?? 0;
     nnbRebaseMessageIndexes(restored, c.chat?.length ?? 0);
+    if (restored.wardrobe?.aura?.untilMsg > (c.chat?.length ?? 0) + 40) restored.wardrobe.aura.untilMsg = (c.chat?.length ?? 0) + 40;
     nnbRepairYearSlip(restored);
     c.chatMetadata[MODULE] = restored;
     store();
@@ -23267,7 +23441,7 @@ function renderChronicleAndMedals(st, det) {
                 const mainImg = $('<img alt="Иллюстрация дня" style="display:block; max-width:100%; max-height:320px; width:auto; height:auto; margin:0 auto; cursor:pointer; object-fit:contain;">')
                     .attr('src', page.images[curImgIdx].url)
                     .attr('title', 'Нажми, чтобы открыть картинку этого дня во весь экран')
-                    .on('click', () => window.open(page.images[curImgIdx].url, '_blank'));
+                    .on('click', () => nnbOpenImageFull(page.images[curImgIdx].url));
                 mainImgFrame.append(mainImg);
                 imgWrap.append(mainImgFrame);
 
@@ -23813,6 +23987,7 @@ function applyChatTurboOptimization() {
 // 🎬 и 👗 у сообщений: сцена — на каждом сообщении, гардероб — у последнего
 let isPlacingMesButtons = false;
 function placeMesButtons() {
+    const expectedChatId = ctx().chatId;
     if (isPlacingMesButtons) return;
     isPlacingMesButtons = true;
     try {
@@ -23894,7 +24069,7 @@ function placeMesButtons() {
                     if (cIdx <= 0) return;
                     const prevUrl = hist[cIdx - 1];
                     sceneMeta.url = prevUrl;
-                    await attachToLastMessage(prevUrl, mId, sceneMeta, true);
+                    await attachToLastMessage(prevUrl, mId, sceneMeta, true, expectedChatId);
                 });
                 const promptToggleBtn = $(`<div class="menu_button" style="padding:4px 10px; font-size:0.82em; margin:0;" title="Показать/подправить промпт этой сцены прямо под картинкой"><i class="fa-solid fa-pen-to-square"></i> Вариант ${cIdx + 1} / ${hist.length}</div>`);
                 const nextBtn = $(`<div class="menu_button ${isLastSlide ? 'nnb-btn-primary' : ''}" style="padding:4px 12px; font-size:0.84em; margin:0;" title="${isLastSlide ? 'Сгенерировать ещё одну картинку по тому же промпту прямо под постом (▶)' : 'Следующий вариант (▶)'}"><span>${isLastSlide ? '+ Ещё ' : ''}</span><i class="fa-solid fa-chevron-right"></i></div>`).on('click', async function (e) {
@@ -23902,7 +24077,7 @@ function placeMesButtons() {
                     if (!isLastSlide) {
                         const nextUrl = hist[cIdx + 1];
                         sceneMeta.url = nextUrl;
-                        await attachToLastMessage(nextUrl, mId, sceneMeta, true);
+                        await attachToLastMessage(nextUrl, mId, sceneMeta, true, expectedChatId);
                     } else {
                         const btn = $(this);
                         btn.css({ opacity: 0.6, pointerEvents: 'none' }).html('<i class="fa-solid fa-spinner fa-spin"></i> Рисую…');
@@ -23959,11 +24134,13 @@ function placeMesButtons() {
                 if (hist.length > 1) {
                     const keepOnlyBtn = $(`<div class="menu_button" style="padding:4px 9px; font-size:0.78em; margin:0;" title="Удалить остальные ${hist.length - 1} черновых вариантов этой сцены и оставить только текущий кадр (освобождает память чата)"><i class="fa-solid fa-broom"></i> Оставить только этот</div>`).on('click', async e => {
                         e.stopPropagation();
+                        if (ctx().chatId !== expectedChatId) return;
                         const removedCount = hist.length - 1;
+                        const ownMedia = new Set((c.chat?.[mId]?.extra?.media || []).filter(x => nnbIsOwnSceneMedia(x, sceneMeta)));
                         sceneMeta.history = [curUrl];
                         sceneMeta.url = curUrl;
                         if (Array.isArray(c.chat?.[mId]?.extra?.media)) {
-                            c.chat[mId].extra.media = c.chat[mId].extra.media.filter(x => x.url === curUrl || x.source !== 'generated');
+                            c.chat[mId].extra.media = c.chat[mId].extra.media.filter(x => x?.url === curUrl || !ownMedia.has(x));
                             c.chat[mId].extra.media_index = Math.max(0, c.chat[mId].extra.media.length - 1);
                         }
                         const st2 = store();
@@ -23971,7 +24148,7 @@ function placeMesButtons() {
                             st2.scenes = st2.scenes.filter(x => x.mesId !== mId && !hist.includes(x.url));
                             st2.scenes.push({ url: curUrl, mesId: mId, at: mId + 1, date: st2.time?.date || '', desc: sceneMeta.desc || '', extraNeg: sceneMeta.extraNeg || '', cast: sceneMeta.cast || [], charCaptions: Array.isArray(sceneMeta.charCaptions) ? [...sceneMeta.charCaptions] : [], camMode: sceneMeta.camMode || 'third', prompt: sceneMeta.prompt || '', pov: !!sceneMeta.pov });
                         }
-                        await attachToLastMessage(curUrl, mId, sceneMeta, true);
+                        await attachToLastMessage(curUrl, mId, sceneMeta, true, expectedChatId);
                         await ctx().saveMetadata();
                         toastr.success(`Удалено черновых вариантов: ${removedCount}. В посте и альбоме оставлен только выбранный кадр!`, '🖼 Чистка сцены');
                     });
@@ -24061,7 +24238,7 @@ function placeMesButtons() {
                             .attr('title', `Страница ${pIdx + 1} из ${hist.length} — нажми, чтобы открыть в полном размере`)
                             .on('click', e => {
                                 e.stopPropagation();
-                                window.open(pageShowingClean && pCleanUrl ? pCleanUrl : pUrl, '_blank');
+                                nnbOpenImageFull(pageShowingClean && pCleanUrl ? pCleanUrl : pUrl);
                             });
 
                         const pageTools = $('<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; padding:2px 4px;"></div>');
@@ -24101,7 +24278,7 @@ function placeMesButtons() {
                             sceneMeta.history = hist.filter((_, ii) => ii !== pIdx);
                             if (sceneMeta.url === pUrl) sceneMeta.url = sceneMeta.history[0] || '';
                             mesEl.removeAttr('data-nnb-ready');
-                            await attachToLastMessage(sceneMeta.url, mId, sceneMeta, true);
+                            await attachToLastMessage(sceneMeta.url, mId, sceneMeta, true, expectedChatId);
                         });
 
                         const pPromptDrawer = $('<div style="display:none; width:100%; margin-top:4px;"></div>');
@@ -25235,12 +25412,17 @@ jQuery(async () => {
         if (e) c.eventSource.on(e, () => { updateInjection(); renderPanel(); });
     }
     c.eventSource.on(ev.CHAT_CHANGED, () => {
+        const targetChatId = ctx().chatId;
         renderDirection();
         renderWelcomeUsageWidgetSoon();
         scheduleAutoChatImageOptimization();
         if (settings()._autoApplyMigrationOnNextChat && settings().pendingChatMigration) {
             settings()._autoApplyMigrationOnNextChat = false;
             setTimeout(async () => {
+                if (ctx().chatId !== targetChatId) {
+                    toastr.warning('Переезд не применён: чат успел смениться. Открой новый чат и нажми «Переезд в новый чат» → применить.', '🚀 Переезд');
+                    return;
+                }
                 await applyMigrationPackageToCurrentChat(settings().pendingChatMigration, true);
             }, 450);
         }
