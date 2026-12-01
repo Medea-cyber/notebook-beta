@@ -5648,6 +5648,17 @@ ACC_ITEM: accessory name | description of the jewellery, watch, scarf or handbag
     toastr.success('5 духов и 5 аксессуаров добавлены в гардероб!', 'Гардероб');
 }
 
+// Единые правила стиля для ЛЮБОГО подбора нарядов — героини (образы, стартовый шкаф) и NPC.
+// Раньше у NPC было «not generic, что он правда носил бы», а у героини — только «от уютного до яркого», и её образы выходили блёклыми.
+function nnbOutfitStyleRules(who) {
+    return `STYLE RULES for every outfit of ${who}:
+— Dress ${who} like a stylist of a good visual novel: each look is a deliberate, put-together outfit, not a random set of clothes. Not generic — something ${who} would really own and love.
+— Fit ${who}'s personality, taste, job, money and age; the genre sets the mood, never the quality — no shapeless, faded, sloppy or frumpy clothes unless the text explicitly asks for it.
+— A coherent palette of 2–3 colours; at least one interesting piece (a cut, a fabric — silk, knit, leather, tweed, lace, denim — a print or a layering); fitted silhouettes; shoes that match; one statement detail (jewellery, a bag, a belt, a hair accessory).
+— Even home, sleep and bad-weather looks are cute and well put together.
+— In the Russian description name every garment with its colour and fabric, the shoes and the accessory.`;
+}
+
 function wardrobePrompt(st, occasion, exclude = []) {
     const names = storyNames();
     const t = st.time;
@@ -5676,7 +5687,8 @@ function wardrobePrompt(st, occasion, exclude = []) {
         favs.length ? `Key favourites in the story: ${favs.join(', ')}.` : '',
         buildDirection(st),
         avoid.length ? `Don't repeat these looks: ${avoid.slice(0, 18).join(', ')}.` : '',
-        `Suggest 5 different looks for ${names.user}: from calm and cosy to bold and striking. Take into account the looks and style of ${names.user}, the weather, season, occasion and who will be there.`,
+        `Suggest 5 different looks for ${names.user}: from calm and cosy to bold and striking. Take into account the looks, personality and taste of ${names.user} (from the Persona profile), the weather, season, occasion and who will be there.`,
+        nnbOutfitStyleRules(names.user),
         (Array.isArray(st.trends) && st.trends.length)
             ? `🔥 FASHION AND SEASON TRENDS: trending in the city now: ${st.trends.map(tr => `«${tr.title}» [${tr.category}] (${tr.desc})`).join('; ')}. Make sure that 1–2 of the suggested outfits (LOOK) and at least 1 finishing touch (ACCENT) play on or include the current season trends (mention in the description that it is a season trend, and write in EFFECT the characters' lively reaction depending on their taste and personality)!`
             : '',
@@ -5697,11 +5709,11 @@ The touches have hidden consequences too, different in meaning.`);
         lines.push('First, in one line, describe the heroine\'s exact looks for the artist in English (Danbooru tags for NovelAI):');
         lines.push(`APPEARANCE: the exact looks of ${names.user} from the Persona profile in English — exact hair colour and length (hair color, hair length, hairstyle), exact eye colour (eye color), height, body type and build (body type, figure, breast size, waist, hips), skin tone and notable features (do NOT invent another hair or eye colour!)`);
         lines.push('Then three lines per look, no explanations:');
-        lines.push('LOOK: name of the look | what is worn, hairstyle, details — 1–2 sentences');
-        lines.push('EN: the same outfit briefly in English, only clothes, shoes and hairstyle (NO facial expression tags, NO blush/shy/embarrassed)');
+        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle — 1–2 sentences');
+        lines.push('EN: the same outfit in English tags: every garment with its colour and fabric, shoes, accessory and hairstyle (NO facial expression tags, NO blush/shy/embarrassed)');
     } else {
         lines.push('Format — two lines per look, no explanations:');
-        lines.push('LOOK: name of the look | what is worn, hairstyle, details — 1–2 sentences');
+        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle — 1–2 sentences');
     }
     lines.push('EFFECT: Name (+): how they will react; Name (−): how they will react');
     if (accents) {
@@ -17282,7 +17294,8 @@ REL [${names.user} ↔ Name]: type of tie | what is between them now
 (4 pairs of NPC and REL lines)
 
 4) Starting wardrobe of ${names.user} for the season «${sName}» — exactly 5 outfits for different occasions (Повседневный, Рабочий, На выход, Домашний, По погоде), taking into account the means (${cfg.wealth}) and the job (${cfg.job}), with a short English description for drawing:
-CLOSET: category (Повседневный|Рабочий|На выход|Домашний|По погоде) | name of the look | detailed description in Russian: what is worn, shoes, hairstyle (1–2 sentences) | briefly in English only clothes, shoes and hairstyle for the artist
+${nnbOutfitStyleRules(names.user)}
+CLOSET: category (Повседневный|Рабочий|На выход|Домашний|По погоде) | name of the look | detailed description in Russian: every garment with colour and fabric, shoes, accessory, hairstyle (1–2 sentences) | English tags for the artist: every garment with its colour and fabric, shoes, accessory and hairstyle
 (exactly 5 CLOSET lines)
 
 5) 5 ready perfume options (finishing touches) for ${names.user} for different moods — with an English description of the bottle for drawing:
@@ -21020,9 +21033,10 @@ async function nnbNpcGenerateLooks(st, n, occasion = '') {
     const prompt = `${SELF_CONTAINED_PROMPT_MARKER}[OOC: Roleplay paused. You are the author's assistant picking an outfit for a side character, like in a visual novel.
 Character: ${n.name}. ${cut(n.card, 900)}
 ${n.appearanceEn ? `Looks (keep them; do not change hair, eyes, build): ${cut(n.appearanceEn, 300)}\n` : ''}${n.status ? `Right now: ${cut(n.status, 200)}\n` : ''}${when ? `When and where: ${when}\n` : ''}Occasion: ${occasion || 'the next scene where this character appears (work it out from the character and the moment)'}.
-${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different outfits that fit THIS character's personality, job, money and style (from everyday to their boldest), the weather and the occasion. Not generic — something they would really own. ${names.user} is the player; this is not her outfit.
+${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different outfits for ${n.name} (from everyday to their boldest) for the weather and the occasion. ${names.user} is the player; this is not her outfit.
+${nnbOutfitStyleRules(n.name)}
 FORMAT, exactly 5 lines:
-LOOK n: title in Russian | description in Russian, 1–2 sentences: every garment with colour, shoes, one accessory | EN: English comma-separated clothing tags with colours
+LOOK n: title in Russian | description in Russian, 1–2 sentences: every garment with colour and fabric, shoes, accessory | EN: English tags for the artist: every garment with its colour and fabric, shoes, accessory
 Reply with the 5 LOOK lines only.]`;
     const raw = String(await quietGenerate(prompt, 2000) || '');
     const looks = [];
