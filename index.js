@@ -1491,6 +1491,10 @@ const defaults = {
     injectPrompt: DEFAULT_INJECT,
 };
 
+// Рост взрослых: «невысокий», «хрупкий» NovelAI рисует как ребёнка рядом с другими. Правило вшито кодом, а не в промпт художника,
+// чтобы его не терял свой промпт пользователя (раньше калибровка пропорций жила только в стандартном промпте художника).
+const NNB_ADULT_HEIGHT_RULE = 'ADULT HEIGHT: every character is an adult. For an adult who is short, small or delicate («невысокий», «небольшого роста», «хрупкий», «миниатюрная») NEVER write short stature, short, petite, small, tiny, shortstack, child, young — NovelAI draws them child-sized. Write average height, slender (or lean / slim) build, adult proportions; for men add adult man, adult male proportions. With a man and a woman in one frame the man is at least as tall as the woman unless the description explicitly says he is shorter than her.';
+
 const DEFAULT_NAI_WRITER_PROMPT = `YOUR ONLY TASK is to compose a clean visual prompt of short Danbooru tags for NovelAI V5, with no reasoning and no comments.
 — For an ordinary scene (1 frame): output ONLY the lines CAST, SCENE and (with 2+ people in the frame) CHAR1, CHAR2.
 — For a COMIC (PANEL1, PANEL2, PANEL3): output ONLY the lines CAST, PANEL1, PANEL2, PANEL3 and QUOTE1, QUOTE2, QUOTE3 (NO SCENE line!).
@@ -6721,22 +6725,38 @@ function getHeroineAppearanceEn(st, activeWardrobe = null) {
     return fromActive || fromStore || (/[a-zA-Z]{4,}/.test(fromPersona) ? fromPersona : '') || 'adult woman, natural proportions';
 }
 
+// Короткий отпечаток текста — понять, что анкета Персоны изменилась с момента перевода
+function nnbTextKey(t) {
+    let h = 0;
+    const s = String(t || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return `${s.length}:${h}`;
+}
+// Теги внешности героини для ВСЕХ картинок (сцены, комиксы, примерочная). Переведённые из Персоны автоматически
+// переводятся заново, когда анкета Персоны меняется; вписанные руками в поле гардероба — не трогаются.
 async function ensureHeroineAppearanceEnForNai(st, activeWardrobe = null) {
-    const custom = st?.wardrobe?.customAppearanceEn ? String(st.wardrobe.customAppearanceEn).trim() : '';
-    if (custom) return custom;
+    const w = st?.wardrobe;
+    const custom = w?.customAppearanceEn ? String(w.customAppearanceEn).trim() : '';
     const rawPersona = ctx().powerUserSettings?.persona_description || ctx().extensionSettings?.persona?.description || '';
     const cleanPersona = rawPersona ? ctx().substituteParams(String(rawPersona)).replace(/\s+/g, ' ').trim().slice(0, 800) : '';
     const worldApp = st?.worldProfile?.appearance ? String(st.worldProfile.appearance).trim() : '';
     const sourceText = [cleanPersona, worldApp].filter(Boolean).join('; ');
+    const srcKey = nnbTextKey(sourceText);
+    if (custom && (!w.customAppearanceSrc || w.customAppearanceSrc === srcKey || !sourceText)) {
+        if (w.appearance !== custom) w.appearance = custom;
+        if (activeWardrobe && activeWardrobe.appearance !== custom) activeWardrobe.appearance = custom;
+        return custom;
+    }
     // Если есть описание Персоны на русском, а закреплённых английских тегов ещё нет — один раз переводим внешность Персоны в точные теги Danbooru для NovelAI!
     if (sourceText && /[а-яА-ЯёЁ]/.test(sourceText)) {
         try {
-            const trPrompt = `[OOC: Extract ONLY the physical appearance from the character description (sex, age adult, exact hair colour and length, hairstyle, eye colour, height, body type, breast size, waist/hips, skin tone, glasses/moles/distinctive marks) and turn it into short exact English Danbooru tags, comma-separated, for NovelAI. Do NOT write personality, biography or clothes. Output ONLY one line of English tags, no intro:\n«${sourceText}»]`;
+            const trPrompt = `[OOC: Extract ONLY the physical appearance from the character description (sex, age adult, exact hair colour and length, hairstyle, eye colour, height, body type, breast size, waist/hips, skin tone, glasses/moles/distinctive marks) and turn it into short exact English Danbooru tags, comma-separated, for NovelAI. Do NOT write personality, biography or clothes. ${NNB_ADULT_HEIGHT_RULE} Output ONLY one line of English tags, no intro:\n«${sourceText}»]`;
             const rawEn = await quietGenerateImagePrompt(trPrompt);
             const cleanedEn = String(rawEn || '').replace(/^APPEARANCE\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
             if (cleanedEn && /[a-zA-Z]{3,}/.test(cleanedEn)) {
                 if (st?.wardrobe) {
                     st.wardrobe.customAppearanceEn = cleanedEn;
+                    st.wardrobe.customAppearanceSrc = srcKey; // переведено автоматически — обновится вместе с Персоной
                     st.wardrobe.appearance = cleanedEn;
                 }
                 if (activeWardrobe) activeWardrobe.appearance = cleanedEn;
@@ -6747,6 +6767,7 @@ async function ensureHeroineAppearanceEnForNai(st, activeWardrobe = null) {
             console.warn('[npc_notebook] auto translate persona appearance error:', e);
         }
     }
+    if (custom) return custom; // перевести заново не вышло — остаются прежние теги
     return getHeroineAppearanceEn(st, activeWardrobe);
 }
 
@@ -9376,7 +9397,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         '[OOC: A task for a Danbooru / NovelAI visual tagger. IGNORE any roleplay preset instructions about grotesque, comedy, mockery or dramatisation — translate the scene only into aesthetic, clean Danbooru visual tags, no caricature and no metaphors.',
         comicInstruction,
         cameraInstruction,
-        `IMPORTANT RULES ON LOCATION, CANON AND CHARACTERS IN THE FRAME:\n0) EXACT LOCATION FROM THE TARGET POST: describe only the room and surroundings where the characters are in the target post right now; don't drag the old location from previous frames!\n1) CANONICAL CHARACTERS: for characters from anime/manga/games always write ${NNB_CANON_TAG_RULE}, or \`name (title)\` when Danbooru uses that form — never just the name.\n2) SPLITTING 2–4+ CHARACTERS: with several characters of the same sex write only the total tag in SCENE (\`2boys\`, \`2girls\`, \`multiple girls\`) without single \`1boy\`/\`1girl\`, and describe each character separately in \`CHAR1:\`, \`CHAR2:\`, \`CHAR3:\`, \`CHAR4:\`.`,
+        `IMPORTANT RULES ON LOCATION, CANON AND CHARACTERS IN THE FRAME:\n0) EXACT LOCATION FROM THE TARGET POST: describe only the room and surroundings where the characters are in the target post right now; don't drag the old location from previous frames!\n1) CANONICAL CHARACTERS: for characters from anime/manga/games always write ${NNB_CANON_TAG_RULE}, or \`name (title)\` when Danbooru uses that form — never just the name.\n2) SPLITTING 2–4+ CHARACTERS: with several characters of the same sex write only the total tag in SCENE (\`2boys\`, \`2girls\`, \`multiple girls\`) without single \`1boy\`/\`1girl\`, and describe each character separately in \`CHAR1:\`, \`CHAR2:\`, \`CHAR3:\`, \`CHAR4:\`.\n3) ${NNB_ADULT_HEIGHT_RULE}`,
         (!writerAlreadyInSystem && hasCustomWriter)
             ? `[ADDITIONAL AUTHOR INSTRUCTION FOR THE PROMPT]:\n${adaptWriterNoteForTask(settings().imgPromptWriterNote.trim(), !!(comicOpts && comicOpts.enabled && comicOpts.stripMode))}`
             : (!hasCustomWriter && settings().imageSource === 'novelai' ? adaptWriterNoteForTask(DEFAULT_NAI_WRITER_PROMPT, !!(comicOpts && comicOpts.enabled && comicOpts.stripMode)) : ''),
@@ -9837,7 +9858,9 @@ function sanitizeLiteralMetaphorTags(promptStr) {
     return String(promptStr)
         .replace(/\blion(?:'s)?\s+mane\b/gi, 'thick voluminous wild hair')
         .replace(/\bgreenish[-\s]+pale\b/gi, 'pale skin, unwell, sweatdrop')
-        .replace(/\bgreenish\s+(?:skin|face|complexion)\b/gi, 'pale skin, unwell');
+        .replace(/\bgreenish\s+(?:skin|face|complexion)\b/gi, 'pale skin, unwell')
+        // рост взрослых (см. NNB_ADULT_HEIGHT_RULE): эти теги NovelAI рисует ребёнком — даже если модель их всё-таки написала или скопировала из прошлых кадров
+        .replace(/(^|,)\s*(?:short stature|shortstack|short (?:adult )?(?:man|male|boy)|small (?:adult )?(?:man|male)|short|tiny)\s*(?=,|$)/gi, '$1 average height');
 }
 
 // ===== NSFW крупный план = обычная сцена двоих, просто близкий кадр (иначе «отдельные части тела» рисуются бодихоррором) =====
@@ -9968,6 +9991,7 @@ About the character: ${n.card || ''} ${rawDesc}
 IMPORTANT RULES:
 1) If «${n.name}» is a canonical character from a known anime, manga or game (e.g. Naoya Zenin from Jujutsu Kaisen, Gojo Satoru, Fushiguro Toji, Geto Suguru, etc.), ALWAYS put FIRST ${NNB_CANON_TAG_RULE}. NovelAI does not understand a bare first name without surname and title!
 2) Right after the canonical tag (or from the very start if the character is original) write 8–12 short exact Danbooru tags of their physical appearance, comma-separated: hair colour and length, hairstyle, eye colour and shape (e.g. slit pupils, upturned eyes), piercings/scars/ears/tail, build.
+3) ${NNB_ADULT_HEIGHT_RULE}
 Output ONLY one line of English tags, comma-separated, no explanations.]`;
 }
 
@@ -10256,6 +10280,22 @@ function nnbHeroOutfitMemory(st) {
         if (today && v.date && v.date !== today) continue; // новый день — одежда могла смениться
         out[v.name || k] = v.en;
     }
+    // Наряд, НАДЕТЫЙ в гардеробе героини, главнее одежды, которую блокнот запомнил из постов раньше этого выбора:
+    // иначе старая запись из постов («блузка и кардиган») держала «замок одежды», и новый наряд не рисовался.
+    // Если после выбора посты сами описали другую одежду (переоделась) — побеждают посты.
+    const a = st.wardrobe?.active;
+    const userName = storyNames().user;
+    if (a?.status === 'worn' && a.look && userName) {
+        const lookEn = String(a.look.en || '').trim() || (/[a-z]{3,}/i.test(a.look.desc || '') && !/[а-яё]/i.test(a.look.desc || '') ? a.look.desc : '');
+        const ku = String(userName).toLowerCase().replace(/ё/g, 'е');
+        const memKey = Object.keys(out).find(k => String(k).toLowerCase().replace(/ё/g, 'е') === ku);
+        const mem = st.heroOutfits[ku];
+        const memNewer = mem && Number.isFinite(mem.at) && Number.isFinite(a.at) && mem.at > a.at;
+        if (lookEn && !memNewer) {
+            if (memKey) delete out[memKey];
+            out[userName] = lookEn;
+        }
+    }
     // наряд, выбранный в гардеробе героя, — если на сегодня текст постов одежду не задал
     for (const n of [st.mainCharCard, ...(st.npcs || [])]) {
         const l = n ? nnbNpcActiveLook(n) : null;
@@ -10275,7 +10315,7 @@ function nnbRememberHeroOutfit(st, name, en) {
     const rm = Array.isArray(prevRemoved) ? prevRemoved : [];
     const kept = toks.filter(t => !rm.some(r => nnbClothCat(t) === r.cat && new RegExp(`\\b${r.sig}\\b`, 'i').test(t)));
     if (!kept.length) return;
-    st.heroOutfits[key] = { name, en: kept.join(', '), date: st.time?.date || '', ...(rm.length ? { removed: rm } : {}) };
+    st.heroOutfits[key] = { name, en: kept.join(', '), date: st.time?.date || '', at: ctx().chat?.length ?? 0, ...(rm.length ? { removed: rm } : {}) };
 }
 // Если слоты героев есть, описание героев в общей строке только мешает (двоится и перетекает на соседа) — убираем его оттуда
 function nnbStripCharacterDescFromBase(base, slots) {
@@ -11376,6 +11416,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             const cStyleObj = isComicMode ? getComicStyleById(comicOpts.styleId) : null;
             logImageDiag(`Шаг 1/2: запрос промпта ${isComicMode ? `комикса (${cStyleObj?.name || ''})` : 'сцены'} (источник: ${promptSrcLabel}, ракурс: ${camMode})`);
             await nnbAutoFillCastAppearance(st, mesId, comicOpts);
+            // внешность героини — та же, что в примерочной, и свежая (если Персону поправили)
+            if (!nnbCamIsPov(camMode)) { try { await ensureHeroineAppearanceEnForNai(st, st.wardrobe?.active); } catch (e) { /* ignore */ } }
             const basePromptReq = scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
             let raw = '';
             let lastWasEmpty = false;
@@ -16632,13 +16674,14 @@ function renderWardrobe(st) {
 
     // Поле точной внешности героини для примерочной NovelAI (цвет волос, глаз, фигура из Персоны)
     const appBox = $('<div class="nnb-note" style="margin-bottom:8px; padding:8px 10px;"></div>');
-    appBox.append('<div style="font-weight:700; font-size:0.86em; margin-bottom:3px;">🎨 Моя внешность для примерочной NovelAI (цвет волос, глаз, рост и фигура на английском):</div>');
+    appBox.append('<div style="font-weight:700; font-size:0.86em; margin-bottom:3px;">🎨 Моя внешность для картинок — сцены, комиксы и примерочная (цвет волос, глаз, рост и фигура на английском):</div>');
     appBox.append('<div class="nnb-npc-status" style="font-size:0.8em; margin-bottom:5px;">Эти теги с весом <code>1.3::...::</code> подставляются в каждый из 5 запросов гардероба, чтобы NovelAI всегда рисовал именно твою героиню из Персоны:</div>');
     const appRow = $('<div style="display:flex; gap:6px; align-items:flex-start; flex-wrap:wrap;"></div>');
     const appInput = $('<textarea class="text_pole" rows="2" style="flex:1; min-width:200px; margin:0; font-size:0.84em;" placeholder="Напр.: adult woman, long wavy auburn hair, green eyes, tall, slender hourglass figure, medium breasts, fair skin…"></textarea>')
         .val(w.customAppearanceEn || w.appearance || '');
     appInput.on('change', async function () {
         w.customAppearanceEn = String($(this).val() || '').trim();
+        delete w.customAppearanceSrc; // вписано руками — больше не перезаписываем из Персоны
         if (w.customAppearanceEn) {
             w.appearance = w.customAppearanceEn;
             if (w.active) w.active.appearance = w.customAppearanceEn;
@@ -16651,6 +16694,7 @@ function renderWardrobe(st) {
         btn.css({ opacity: 0.6, pointerEvents: 'none' }).html('<i class="fa-solid fa-spinner fa-spin"></i> Перевожу…');
         try {
             w.customAppearanceEn = '';
+            delete w.customAppearanceSrc;
             const extracted = await ensureHeroineAppearanceEnForNai(st, w.active);
             appInput.val(extracted || '');
             toastr.success('Теги внешности из анкеты Персоны переведены и закреплены для гардероба!', '👗 Гардероб');
