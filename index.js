@@ -1450,6 +1450,7 @@ const defaults = {
     naiRescale: 0,
     naiCharRefMode: 'off',
     naiPrefix: '',
+    naiQualityTags: true,
     naiStylePresets: [],
     imgWriterPresets: [],
     savedUniverseNpcs: [],
@@ -6412,7 +6413,16 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     if (isStrictMonochrome && !/color,\s*colorful/i.test(negPrompt)) {
         negPrompt = `color, colorful, full color, chromatic, pastel colors, saturated colors, colorized, spot color, yellow, orange, pink, red, blue, green, purple, brown, blonde, watercolor, ${negPrompt}`;
     }
-    const fullPrompt = [effectivePrefix, isStrictMonochrome ? enforceMonochromeMangaPrompt(cleanPrompt, true) : cleanPrompt].filter(Boolean).join(', ');
+    const basePrompt = [effectivePrefix, isStrictMonochrome ? enforceMonochromeMangaPrompt(cleanPrompt, true) : cleanPrompt].filter(Boolean).join(', ');
+    // Слова качества, как их дописывает сайт NovelAI при «Quality Tags» (флаг qualityToggle сам по себе их не добавляет)
+    const qualityOn = s.naiQualityTags !== false;
+    const wantsText = /\b(speech bubbles?|text bubbles?|dialogue|caption|lettering|sign with text|title text|sound effects?|onomatopoeia)\b/i.test(basePrompt);
+    const qualityTags = (isV4Plus ? ['very aesthetic', 'masterpiece', 'no text'] : ['best quality', 'amazing quality', 'very aesthetic', 'absurdres'])
+        .filter(t => !(t === 'no text' && wantsText));
+    const missingQuality = qualityOn
+        ? qualityTags.filter(t => !new RegExp(`(^|,)\\s*${t}\\s*(,|$)`, 'i').test(basePrompt))
+        : [];
+    const fullPrompt = [basePrompt, ...missingQuality].filter(Boolean).join(', ');
     logImageDiag(`Запуск NovelAI (${model}, steps=${steps}, scale=${scale}, rescale=${cfgRescale}, ${width}x${height})`, `ПОЗИТИВ: ${fullPrompt}\nНЕГАТИВ: ${negPrompt}`);
     const seed = Math.floor(Math.random() * 4294967295);
 
@@ -6430,7 +6440,7 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
             seed,
             n_samples: 1,
             ucPreset: isV5Medium ? 2 : 0,
-            qualityToggle: !prefix,
+            qualityToggle: qualityOn,
             sm: false,
             sm_dyn: false,
             dynamic_thresholding: false,
@@ -6439,6 +6449,10 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
             add_original_image: true,
             cfg_rescale: cfgRescale,
             noise_schedule: scheduler,
+            // Как на сайте NovelAI: без этих флагов Euler Ancestral рисует по-старому (шумнее и грязнее)
+            deliberate_euler_ancestral_bug: false,
+            prefer_brownian: true,
+            normalize_reference_strength_multiple: true,
             legacy_v3_extend: false,
             uncond_scale: 1,
             negative_prompt: negPrompt,
@@ -19653,6 +19667,7 @@ const PANEL_HTML = `
             <div class="menu_button nnb-style-preset-del" style="margin:0; padding:4px 8px; font-size:0.8em; width:auto;" title="Удалить выбранный пресет стиля"><i class="fa-solid fa-trash"></i></div>
           </div>
           <textarea class="text_pole" id="nnb_nai_prefix" rows="2" placeholder="Теги стиля/качества в начало промпта" style="margin-top:4px;"></textarea>
+          <label class="checkbox_label" style="margin-top:4px;" title="Дописывать в конец промпта very aesthetic, masterpiece, no text, как сайт NovelAI при Quality Tags: Standard"><input type="checkbox" id="nnb_nai_quality_tags"> ✨ Слова качества как на сайте (very aesthetic, masterpiece, no text)</label>
           <div style="font-size:0.8em; opacity:0.85; margin-top:6px;">🚫 Негативный промпт (против кривой анатомии и артефактов):</div>
           <textarea class="text_pole" id="nnb_nai_neg" rows="2" placeholder="Негативный промпт (uc)" style="margin-top:2px;"></textarea>
         </div>
@@ -25044,6 +25059,7 @@ jQuery(async () => {
         saveSettings();
     });
     bind('nnb_nai_sampler', 'naiSampler');
+    bind('nnb_nai_quality_tags', 'naiQualityTags', 'checkbox');
     $('#nnb_nai_char_ref, #nnb_book_nai_char_ref').on('change', function () {
         settings().naiCharRefMode = String($(this).val() || 'char_no_style');
         $('#nnb_nai_char_ref, #nnb_book_nai_char_ref').val(settings().naiCharRefMode);
