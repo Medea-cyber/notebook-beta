@@ -5131,57 +5131,6 @@ Show their own off-screen life: their current affairs, everyday life, work, pers
     else if (typeof c.generate === 'function') c.generate('normal');
 }
 
-async function nextDayWithDivination() {
-    const nowTs = Date.now();
-    if (nowTs - _lastQuickSceneActionAt < 4000) return;
-    _lastQuickSceneActionAt = nowTs;
-    const s = settings();
-    if (!s.enabled) return toastr.info('Блокнот выключен', 'Блокнот рассказчика');
-    const c = ctx();
-    const st = store();
-    if (!st || !c.chat?.length) return toastr.warning('Сначала открой чат', '🔮 Новый день + гадание');
-
-    const mc = ensureMainCharCard(st);
-    const allHeroes = [...(mc ? [mc] : []), ...(st.npcs || [])].filter(h => h && h.name);
-    const oracleCard = allHeroes.find(h => /этель/i.test(h.name))
-        || allHeroes.find(h => /(?:гадалка|таро|прорицател)/i.test(`${h.card || ''} ${h.status || ''}`));
-    const oracleName = oracleCard ? oracleCard.name : 'Этель';
-    const otherHeroes = allHeroes.filter(h => h.name.toLowerCase() !== oracleName.toLowerCase());
-    const rosterBrief = otherHeroes.slice(0, 10).map(h => {
-        const stPart = h.status ? ` (${h.status})` : '';
-        return `• ${h.name}${stPart}`;
-    }).join('\n');
-
-    let nextDayLabel = '';
-    if (st.direction.time && st.time?.date) {
-        st.time.date = addDays(st.time.date, 1);
-        st.time.dayStartedAtMsg = c.chat.length;
-        // Праздники переведены на ручной вызов
-        nextDayLabel = `${weekday(st.time.date)}, ${formatDate(st.time.date)}`;
-        ctx().saveMetadata();
-        updateInjection();
-    }
-
-    const whenStr = nextDayLabel ? ` A new day begins: ${nextDayLabel}.` : '';
-    const promptText = `${FF_MARKER} the player pressed the «🔮 New day + fortune-telling» button. Moving to the next day.${whenStr}
-But before moving to the main scene of the new day, be sure to insert a fortune-telling by ${oracleName} (tarot cards / a spread):
-1) One larger detailed reading — about the main event, the most interesting and intriguing thing you can come up with for the plot (presented as figurative fortune-telling with cards and hints, not a dry retelling).
-2) Briefly about the other characters — 1–2 sentences each in the form of a reading${rosterBrief ? `:\n${rosterBrief}` : '.'}
-After the reading smoothly move to the next day${nextDayLabel ? ` (${nextDayLabel})` : ''}. Write it as fiction, like a normal roleplay post; don't mention the button or the fast-forward.]`;
-
-    setSceneAdvancePrompt(promptText);
-    toastr.info(
-        nextDayLabel
-            ? `📅 Переходим к <b>${escapeHtml(nextDayLabel)}</b> с гаданием от ${escapeHtml(oracleName)}`
-            : `Переходим к следующему дню с гаданием от ${escapeHtml(oracleName)}`,
-        '🔮 Новый день + гадание',
-        { escapeHtml: false, timeOut: 6000 }
-    );
-    const send = $('#send_but');
-    if (send.length) send.trigger('click');
-    else if (typeof c.generate === 'function') c.generate('normal');
-}
-
 async function fastForward() {
     const s = settings();
     if (!s.enabled) return toastr.info('Блокнот выключен', 'Блокнот рассказчика');
@@ -5428,7 +5377,17 @@ function nnbOutfitStaleReason(st) {
     if (a.date && st.time?.date && a.date !== st.time.date) return 'наступил новый день';
     return '';
 }
-// Тихо (без запроса к модели) снимает наряд в историю гардероба. Возвращает true, если снял
+// История образов больше не хранится: только 3 последних названия, чтобы модель не повторяла наряды подряд
+const WARDROBE_HISTORY_KEEP = 3;
+function pushWardrobeHistory(st, entry) {
+    if (!Array.isArray(st.wardrobe.history)) st.wardrobe.history = [];
+    st.wardrobe.history.push(entry);
+    st.wardrobe.history = st.wardrobe.history
+        .slice(-WARDROBE_HISTORY_KEEP)
+        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '' }));
+}
+
+// Тихо (без запроса к модели) снимает наряд. Возвращает true, если снял
 function nnbAutoRetireStaleOutfit(st) {
     const reason = nnbOutfitStaleReason(st);
     if (!reason) return false;
@@ -5439,9 +5398,7 @@ function nnbAutoRetireStaleOutfit(st) {
         others: [], accent: a.accent ? { kind: a.accent.kind, title: a.accent.title, effects: a.accent.effects || '', origin: a.accent.origin || '' } : null,
         otherAccents: [], image: a.image || '', date: st.time?.date || '', stimuli: 0, auto: true,
     };
-    if (!Array.isArray(st.wardrobe.history)) st.wardrobe.history = [];
-    st.wardrobe.history.push(entry);
-    if (st.wardrobe.history.length > 20) st.wardrobe.history.shift();
+    pushWardrobeHistory(st, entry);
     st.wardrobe.active = null;
     try { logImageDiag(`👗 Наряд «${entry.title}» снят автоматически: ${reason}`); } catch (e) { /* ignore */ }
     try { toastr.info(`«${entry.title}» снят: ${reason}. Новый образ можно подобрать в гардеробе.`, '👗 Гардероб'); } catch (e) { /* ignore */ }
@@ -15166,8 +15123,7 @@ async function revealOutfit(st) {
     if (a.accent?.kind === 'stone') {
         st.wardrobe.aura = { title: a.accent.title, desc: a.accent.desc || '', effects: a.accent.effects || '', until: st.time.date ? addDays(st.time.date, 3) : '', untilMsg: (ctx().chat?.length ?? 0) + 40 };
     }
-    st.wardrobe.history.push(entry);
-    if (st.wardrobe.history.length > 20) st.wardrobe.history.shift();
+    pushWardrobeHistory(st, entry);
     st.wardrobe.active = null;
     if (st.direction.time && st.time.date) addEvent(st, st.time.date, `Образ «${entry.title}»${entry.occasion ? ` (${entry.occasion})` : ''}: ${entry.result}`);
     st.wardrobe.lastReveal = entry;
@@ -16790,19 +16746,6 @@ function renderWardrobe(st) {
 
     const aura = auraInjection(st);
     if (aura) det.append($('<div class="nnb-npc-status" style="margin-top:8px;"></div>').text(`💎 Сейчас действует талисман: ${w.aura.title}${w.aura.effects ? ` — ${w.aura.effects}` : ''}`));
-    if (w.history.length) {
-        const hist = $('<details style="margin-top:8px;"><summary></summary></details>');
-        hist.find('summary').text(`История образов (${w.history.length})`);
-        [...w.history].reverse().forEach(h => {
-            const row = $('<div class="nnb-note"><div class="nnb-meta"></div><div class="nnb-npc-text"></div><div class="nnb-npc-status"></div></div>');
-            row.find('.nnb-meta').text([h.date ? formatDate(h.date) : '', h.occasion].filter(Boolean).join(' · '));
-            row.find('.nnb-npc-text').text(`«${h.title}»${h.accent ? ` + ${(ACCENT_KINDS[h.accent.kind] || ACCENT_KINDS.accessory).icon} ${h.accent.title}` : ''}`);
-            row.find('.nnb-npc-status').text(h.result);
-            row.css('cursor', 'pointer').on('click', () => openPopup(revealCard(h)));
-            hist.append(row);
-        });
-        det.append(hist);
-    }
 }
 
 // Метки в ответе модели: <!--✓2--> (задача праздника выполнена), <!--день+1--> (наступил следующий день)
@@ -24795,46 +24738,68 @@ async function openUsageStatsModal() {
     await ctx().callGenericPopup(el, ctx().POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
 }
 
+function openWardrobeFromMenu() {
+    const st = store();
+    if (st && !st.direction.wardrobe) return toastr.info('Гардероб выключен в этом чате — включи его в блокноте, вкладка «Сюжет»', 'Блокнот рассказчика');
+    startWardrobe();
+}
+
+function toggleActionPromptsFromMenu() {
+    settings().actionPrompts = !settings().actionPrompts;
+    $('#nnb_action_prompts, #nnb_book_action_prompts').prop('checked', settings().actionPrompts);
+    saveSettings();
+    updateInjection();
+    placeMesButtons();
+    renderActionPrompts();
+    toastr.info(settings().actionPrompts ? '💡 Варианты хода включены!' : '🚫 Варианты хода выключены', 'Блокнот рассказчика');
+}
+
+// Окно «Ещё…» из палочки: редкие функции плитками
+function openMoreActionsPopup() {
+    const tiles = [
+        ['fa-map', 'Карта: куда пойти', () => showMapPopup()],
+        ['fa-dice', 'Находки: испытать удачу', () => startGacha()],
+        ['fa-images', 'Альбом', () => openBook('album')],
+        ['fa-clapperboard', 'За кадром: что у остальных', offscreenCutaway],
+        ['fa-comments', 'Темы для разговора', () => openTopicsPopup()],
+        ['fa-fire', 'Мода и тренды сезона', () => openTrendsModal()],
+        ['fa-house-chimney', 'Мой дом: комната и предметы', () => openHomeModal()],
+        ['fa-earth-americas', 'Мир и карточка героини', () => openWorldOverviewOrCreator()],
+        shopModeOn(store()) ? ['fa-bell-concierge', 'Лавка: следующий покупатель', () => nextShopCustomer()] : null,
+        ['fa-lightbulb', settings().actionPrompts ? 'Варианты хода: выключить' : 'Варианты хода: включить', toggleActionPromptsFromMenu],
+        ['fa-suitcase-rolling', 'Переезд в новый чат', () => openChatMigrationModal()],
+        ['fa-bolt', 'Ускорение Таверны (турбо)', () => openChatTurboSettingsPopup()],
+        ['fa-chart-column', 'Статистика: боты, сообщения, токены', () => openUsageStatsModal()],
+    ].filter(Boolean);
+    const el = $('<div class="nnb-pop"><h3>Блокнот: ещё</h3><div class="nnb-more-grid"></div></div>');
+    const grid = el.find('.nnb-more-grid');
+    tiles.forEach(([icon, text, fn]) => {
+        $(`<div class="menu_button nnb-more-tile" tabindex="0"><i class="fa-solid ${icon}"></i><span></span></div>`)
+            .find('span').text(text).end()
+            .on('click', () => {
+                closePopupOf(el);
+                setTimeout(() => { try { fn(); } catch (e) { console.error('[npc_notebook] more', e); } }, 50);
+            })
+            .appendTo(grid);
+    });
+    openPopup(el);
+}
+
 function addMenuItems() {
     const menu = $('#extensionsMenu');
     if (!menu.length) return;
     if (!$('#nnb_menu_ff').length) {
         const item = (id, icon, text, fn) => $(`<div id="${id}" class="list-group-item flex-container flexGap5 interactable" tabindex="0"><div class="fa-solid ${icon} extensionsMenuExtensionButton"></div><span></span></div>`)
             .find('span').text(text).end().on('click', fn);
+        // В палочке только самое частое, остальное — в окне «Ещё…»
         menu.append(item('nnb_menu_book', 'fa-book-open', 'Блокнот рассказчика', () => openBook()));
-        menu.append(item('nnb_menu_stop', 'fa-stop', '⏹ Остановить все генерации блокнота', () => nnbStopAll()));
-        menu.append(item('nnb_menu_director', 'fa-clapperboard', '🎬 Режиссёр', () => openDirectorPopup()));
-        menu.append(item('nnb_menu_stats', 'fa-chart-column', 'Статистика: боты, соо и токены', () => openUsageStatsModal()));
-        menu.append(item('nnb_menu_turbo', 'fa-bolt', 'Ускорение Таверны (Турбо-режим чата)', () => openChatTurboSettingsPopup()));
-        menu.append(item('nnb_menu_migrate', 'fa-suitcase-rolling', 'Переезд в новый чат (саммари + блокнот)', () => openChatMigrationModal()));
-        menu.append(item('nnb_menu_world', 'fa-earth-americas', 'Мир и карточка героини', () => openWorldOverviewOrCreator()));
-        menu.append(item('nnb_menu_home', 'fa-house-chimney', 'Мой дом: комната и предметы', () => openHomeModal()));
-        menu.append(item('nnb_menu_topics', 'fa-comments', 'Темы для разговора', () => openTopicsPopup()));
-        menu.append(item('nnb_menu_trends', 'fa-fire', 'Мода и тренды сезона', () => openTrendsModal()));
-        menu.append(item('nnb_menu_customer', 'fa-bell-concierge', 'Лавка: следующий покупатель', () => nextShopCustomer()));
-        menu.append(item('nnb_menu_ff', 'fa-forward', 'Дальше: следующее событие', fastForward));
-        menu.append(item('nnb_menu_nextday_divination', 'fa-wand-magic-sparkles', 'Новый день + гадание (Этель)', nextDayWithDivination));
-        menu.append(item('nnb_menu_offscreen', 'fa-clapperboard', 'За кадром: что у остальных героев', offscreenCutaway));
         menu.append(item('nnb_menu_scene', 'fa-image', 'Сцена / Комикс: нарисовать', () => showScenePopup(undefined, true)));
-        menu.append(item('nnb_menu_map', 'fa-map', 'Карта: куда пойти', () => showMapPopup()));
-        menu.append(item('nnb_menu_gacha', 'fa-dice', 'Находки: испытать удачу', () => startGacha()));
-        menu.append(item('nnb_menu_album', 'fa-images', 'Альбом', () => openBook('album')));
-        menu.append(item('nnb_menu_wardrobe', 'fa-shirt', 'Гардероб: подобрать образ', () => {
-            const st = store();
-            if (st && !st.direction.wardrobe) return toastr.info('Гардероб выключен в этом чате — включи его в блокноте, вкладка «Сюжет»', 'Блокнот рассказчика');
-            startWardrobe();
-        }));
-        menu.append(item('nnb_menu_actprompts', 'fa-lightbulb', 'Варианты хода: вкл / выкл', () => {
-            settings().actionPrompts = !settings().actionPrompts;
-            $('#nnb_action_prompts, #nnb_book_action_prompts').prop('checked', settings().actionPrompts);
-            saveSettings();
-            updateInjection();
-            placeMesButtons();
-            renderActionPrompts();
-            toastr.info(settings().actionPrompts ? '💡 Варианты хода включены!' : '🚫 Варианты хода выключены', 'Блокнот рассказчика');
-        }));
+        menu.append(item('nnb_menu_ff', 'fa-forward', 'Дальше: следующее событие', fastForward));
+        menu.append(item('nnb_menu_wardrobe', 'fa-shirt', 'Гардероб: подобрать образ', openWardrobeFromMenu));
+        menu.append(item('nnb_menu_director', 'fa-clapperboard', '🎬 Режиссёр', () => openDirectorPopup()));
+        menu.append(item('nnb_menu_stop', 'fa-stop', '⏹ Остановить генерации блокнота', () => nnbStopAll()));
+        menu.append(item('nnb_menu_more', 'fa-ellipsis', 'Ещё…', () => openMoreActionsPopup()));
     }
-    $('#nnb_menu_customer').toggle(!!shopModeOn(store()));
     cleanEnglishExtensionsMenu();
     if (!menu.data('nnbObserverAttached')) {
         menu.data('nnbObserverAttached', true);
