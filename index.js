@@ -17333,6 +17333,7 @@ async function processReplyTags() {
             // а для невидимых HTML-комментариев <!--SPARK:...--> не дёргаем тяжёлый updateMessageBlock!
             if ((hadVisibleActionsText || relLineCut) && typeof c.updateMessageBlock === 'function') {
                 c.updateMessageBlock(id, msg);
+                placeMesButtonsSoon(); // перерисовка поста стирает панель сцены под картинкой — возвращаем её
             }
             if (typeof c.saveMetadataDebounced === 'function') c.saveMetadataDebounced();
             else await c.saveMetadata();
@@ -24117,7 +24118,9 @@ function placeMesButtons() {
             const fastSig = hasSavedPrompt ? `${mId}|${cIdx}|${hist.length}|${isVerticalStackMode ? 'V' : 'S'}|${hist.map(u => String(u || '').slice(-18)).join(',')}` : '1';
 
             // МГНОВЕННЫЙ ПРОПУСК ДЛЯ ВСЕХ ПОСТОВ (включая посты с картинками!), если их состояние не менялось!
-            if (mesEl.attr('data-nnb-ready') === fastSig) {
+            // …но если Таверна перерисовала пост (updateMessageBlock, правка, вырезанный [ACTIONS]), панель под картинкой
+            // исчезает, а метка остаётся — тогда рисуем панель заново
+            if (mesEl.attr('data-nnb-ready') === fastSig && (!hasSavedPrompt || mesEl.find('.nnb-inline-scene-bar').length || !mesEl.find('.mes_img_container').length)) {
                 return;
             }
             const box = mesEl.find('.mes_buttons').first();
@@ -25537,7 +25540,7 @@ jQuery(async () => {
             }, 450);
         }
     });
-    for (const e of ['CHAT_CHANGED', 'MESSAGE_RECEIVED', 'MESSAGE_SENT', 'CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MORE_MESSAGES_LOADED']) {
+    for (const e of ['CHAT_CHANGED', 'MESSAGE_RECEIVED', 'MESSAGE_SENT', 'CHARACTER_MESSAGE_RENDERED', 'USER_MESSAGE_RENDERED', 'MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'MESSAGE_UPDATED', 'MORE_MESSAGES_LOADED']) {
         if (ev[e]) c.eventSource.on(ev[e], placeMesButtonsSoon);
     }
     c.eventSource.on(ev.CHAT_CHANGED, clearFastForward);
