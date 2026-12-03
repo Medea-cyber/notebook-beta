@@ -1324,7 +1324,7 @@ const GENRE_HINTS = {
     var hol = st.holiday;
     if (hol && !hol.finished && (opts.finish || st.time.date > hol.end)) {
       var raw = '';
-      try { raw = await io.generate(finalePrompt(hol, st, io.names), true); } catch (e) { raw = ''; }
+      try { raw = await io.generate(finalePrompt(hol, st, io.names), true); } catch (e) { if (nnbIsStopError(e)) throw e; raw = ''; }
       if (!hol.finished) {
         var medal = applyFinale(hol, st, raw);
         io.toast('🏅 ' + medal.emoji + ' «' + medal.title + '» — ' + medal.desc);
@@ -1334,7 +1334,7 @@ const GENRE_HINTS = {
     if (found) {
       var h = newHoliday(found);
       var raw2 = '';
-      try { raw2 = await io.generate(activationPrompt(h, st, io.names, io.direction || ''), true); } catch (e) { raw2 = ''; }
+      try { raw2 = await io.generate(activationPrompt(h, st, io.names, io.direction || ''), true); } catch (e) { if (nnbIsStopError(e)) throw e; raw2 = ''; }
       applyActivation(h, raw2);
       st.holiday = h;
       var open = h.tasks.filter(function (x) { return !x.hidden; }).length;
@@ -1631,6 +1631,12 @@ function store() {
     if (st.direction.wardrobe === undefined) st.direction.wardrobe = true;
     if (!st.wardrobe || typeof st.wardrobe !== 'object') st.wardrobe = { active: null, history: [] };
     if (!Array.isArray(st.wardrobe.history)) st.wardrobe.history = [];
+    if (!Array.isArray(st.wardrobe.lookPhotos)) {
+        st.wardrobe.lookPhotos = st.wardrobe.history.filter(h => h?.image).slice(-20)
+            .map(h => ({ image: h.image, title: h.title || '', occasion: h.occasion || '', date: h.date || '' }));
+    }
+    st.wardrobe.history = st.wardrobe.history.slice(-WARDROBE_HISTORY_KEEP)
+        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '' }));
     if (!Array.isArray(st.wardrobe.box)) st.wardrobe.box = [];
     if (!Array.isArray(st.wardrobe.closet)) st.wardrobe.closet = [];
     if (!st.wardrobe.nextClosetId) st.wardrobe.nextClosetId = 1;
@@ -3883,6 +3889,7 @@ async function quietGenerateImagePrompt(prompt, maxTokens = 4096) {
                 return stripActionTags(normalizeSpaces(res));
             }
         } catch (err) {
+            if (nnbIsStopError(err)) throw err;
             console.warn('[npc_notebook] imgPromptSource failed, falling back to quietGenerate:', err);
             toastr.warning(`Отдельная модель промптов картинок не ответила (${escapeHtml(err?.message || err)}) — использую запасное подключение (с сохранением твоего промпта писателя).`, '🎨 Промпт картинки', { escapeHtml: false, timeOut: 7000 });
         }
@@ -5115,7 +5122,7 @@ async function offscreenCutaway() {
     const recentMsgs = c.chat.filter(m => m && !m.is_system && m.mes).slice(-2);
     const absentHeroes = allHeroes.filter(h => {
         if (!h || !h.name) return false;
-        return !recentMsgs.some(m => isHeroPhysicallyPresentInMessage(h.name, m.mes, m.name));
+        return !recentMsgs.some(m => isHeroPhysicallyPresentInMessage(h, m));
     });
 
     const targetList = absentHeroes.length ? absentHeroes : allHeroes.filter(h => !h.isMainChar);
@@ -5271,9 +5278,14 @@ function parsePriceNumber(priceStr) {
     if (typeof priceStr === 'number') return Math.max(0, priceStr);
     const s = String(priceStr || '').trim();
     if (!s || /бесплат|даром|подарок|^\D*0+(?:[.,]0+)?\D*$/i.test(s)) return 0; // «0», «0 ₸», «£0.00» — бесплатно; «100», «50» — нет
-    const cleaned = s.replace(/\s+/g, '').replace(',', '.');
-    const m = cleaned.match(/(\d+(?:\.\d+)?)/);
-    return m ? Math.max(0, Math.round(Number(m[1]))) : 0;
+    const m = s.replace(/\s+/g, '').match(/\d[\d.,]*/);
+    if (!m) return 0;
+    let num = m[0];
+    if (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(num)) num = num.replace(/,/g, '');
+    else if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(num)) num = num.replace(/\./g, '').replace(',', '.');
+    else num = num.replace(',', '.');
+    const value = parseFloat(num);
+    return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
 }
 
 function autoBasePrice(x, st) {
@@ -5310,7 +5322,7 @@ function shopCounterItems(st) {
 }
 
 function personalBoxItems(st) {
-    return (st?.wardrobe?.box || []).filter(x => !x.onCounter);
+    return (st?.wardrobe?.box || []).filter(x => !x.onCounter && !x.giftedTo);
 }
 
 // в штрихи годится только личное из шкатулки (не товары на прилавке!)
@@ -5398,6 +5410,11 @@ function nnbOutfitStaleReason(st) {
 // История образов больше не хранится: только 3 последних названия, чтобы модель не повторяла наряды подряд
 const WARDROBE_HISTORY_KEEP = 3;
 function pushWardrobeHistory(st, entry) {
+    if (!Array.isArray(st.wardrobe.lookPhotos)) st.wardrobe.lookPhotos = [];
+    if (entry?.image) {
+        st.wardrobe.lookPhotos.push({ image: entry.image, title: entry.title || '', occasion: entry.occasion || '', date: entry.date || '' });
+        st.wardrobe.lookPhotos = st.wardrobe.lookPhotos.slice(-20);
+    }
     if (!Array.isArray(st.wardrobe.history)) st.wardrobe.history = [];
     st.wardrobe.history.push(entry);
     st.wardrobe.history = st.wardrobe.history
@@ -5630,8 +5647,9 @@ ACC_ITEM: accessory name | description of the jewellery, watch, scarf or handbag
 
 // Единые правила стиля для ЛЮБОГО подбора нарядов — героини (образы, стартовый шкаф) и NPC.
 // Раньше у NPC было «not generic, что он правда носил бы», а у героини — только «от уютного до яркого», и её образы выходили блёклыми.
-function nnbOutfitStyleRules(who) {
-    return `STYLE RULES for every outfit of ${who}:
+function nnbOutfitStyleRules(who, playerRequest = '') {
+    const req = String(playerRequest || '').trim();
+    return `STYLE RULES for every outfit of ${who}${req ? ` (they only shape the details: the player's request «${req}» always wins over them, including "fit the job/age" and "put-together")` : ''}:
 — Dress ${who} like a stylist of a good visual novel: each look is a deliberate, put-together outfit, not a random set of clothes. Not generic — something ${who} would really own and love.
 — Fit ${who}'s personality, taste, job, money and age; the genre sets the mood, never the quality — no shapeless, faded, sloppy or frumpy clothes unless the text explicitly asks for it.
 — A coherent palette of 2–3 colours; at least one interesting piece (a cut, a fabric — silk, knit, leather, tweed, lace, denim — a print or a layering); fitted silhouettes; shoes that match; one statement detail (jewellery, a bag, a belt, a hair accessory).
@@ -11373,7 +11391,7 @@ function stopBackgroundGenerationKeepAlive() {
 }
 
 let sceneDrawing = false;
-async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null) {
+async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null, sceneOnly = false) {
     const startChatId = ctx().chatId;
     const chatChanged = () => {
         if (ctx().chatId === startChatId) return false;
@@ -11785,7 +11803,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 ? cleanForCommand(`${countPrefix}${desc}`)
                 : cleanForCommand(`${countPrefix}${desc}. ${cameraSuffix}`));
         let prompt = splitPositiveAndNegativePrompt(rawCombinedPrompt).positive;
-        let targetMesIdx = Number.isInteger(mesId) ? mesId : (ctx().chat.length - 1);
+        let targetMesIdx = sceneOnly ? -1 : (Number.isInteger(mesId) ? mesId : (ctx().chat.length - 1));
         while (targetMesIdx >= 0 && (!ctx().chat[targetMesIdx] || ctx().chat[targetMesIdx].is_system)) targetMesIdx--;
 
         const activeComicOpts = comicOpts || reuseMeta?.comicOpts || null;
@@ -12031,6 +12049,11 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             pageMetaMap: prevPageMetaMap,
         };
         if (chatChanged()) return null;
+        if (sceneOnly) {
+            delete sceneMeta.mesId;
+            sceneMeta.migrated = true;
+            return { url, sceneMeta, chatId: startChatId };
+        }
         st.lastSceneMeta = sceneMeta;
         if (!Array.isArray(st.scenes)) st.scenes = [];
         // Сохраняем все сгенерированные варианты без автоудаления, чтобы можно было спокойно сравнить и выбрать лучший (а лишние удалить вручную кнопкой)!
@@ -12160,18 +12183,18 @@ async function attachToLastMessage(url, mesId, sceneMeta = null, silentToast = f
 function albumItems(st) {
     const items = [];
     (st.scenes || []).forEach((x, i) => items.push({ kind: 'scene', url: x.url, date: x.date, title: '🎬 Сцена', text: x.desc || '', ref: i }));
-    (st.wardrobe?.history || []).forEach((h, i) => { if (h.image) items.push({ kind: 'look', url: h.image, date: h.date, title: `👗 ${h.title}`, text: h.occasion || '', ref: i }); });
+    (st.wardrobe?.lookPhotos || []).forEach((h, i) => { if (h.image) items.push({ kind: 'look', url: h.image, date: h.date, title: `👗 ${h.title}`, text: h.occasion || '', ref: i }); });
     return items.reverse();
 }
 // Окно просмотра иллюстрации сцены с кнопками ◀ и ▶ (стрелка вправо на последнем кадре сразу делает ещё одну генерацию по тому же промпту прямо в этом окне!)
-async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
+async function openSceneImageViewer(mesId, fallbackSceneObj = null, sceneOnly = false) {
     const expectedChatId = ctx().chatId;
     const c = ctx();
     const st = store();
     if (!st) return;
 
-    let targetIdx = Number.isInteger(mesId) ? mesId : undefined;
-    if (targetIdx === undefined && Array.isArray(c.chat)) {
+    let targetIdx = !sceneOnly && Number.isInteger(mesId) ? mesId : undefined;
+    if (!sceneOnly && targetIdx === undefined && Array.isArray(c.chat)) {
         for (let i = c.chat.length - 1; i >= 0; i--) {
             if (c.chat[i] && !c.chat[i].is_system && c.chat[i].extra?.nnbScene) {
                 targetIdx = i;
@@ -12183,11 +12206,12 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
         if (Number.isInteger(targetIdx) && c.chat?.[targetIdx]?.extra?.nnbScene) {
             return c.chat[targetIdx].extra.nnbScene;
         }
-        return fallbackSceneObj || st.lastSceneMeta || null;
+        return fallbackSceneObj || (!sceneOnly ? st.lastSceneMeta : null) || null;
     };
 
     let meta = getMeta();
     if (!meta || (!meta.url && (!Array.isArray(meta.history) || !meta.history.length))) {
+        if (sceneOnly) return;
         return showScenePopup(targetIdx);
     }
     if (!Array.isArray(meta.history) || !meta.history.length) {
@@ -12223,6 +12247,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             if (Number.isInteger(targetIdx)) {
                 await attachToLastMessage(prevUrl, targetIdx, meta, true, expectedChatId);
             }
+            if (sceneOnly) await ctx().saveMetadata();
             renderViewer();
         });
 
@@ -12257,6 +12282,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
                 if (Number.isInteger(targetIdx)) {
                     await attachToLastMessage(nextUrl, targetIdx, meta, true, expectedChatId);
                 }
+                if (sceneOnly) await ctx().saveMetadata();
                 renderViewer();
                 return;
             }
@@ -12264,10 +12290,11 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             generatingMore = true;
             renderViewer();
             try {
-                const res = await drawScene(null, targetIdx, meta.camMode || 'third', meta);
+                const res = await drawScene(null, targetIdx, meta.camMode || 'third', meta, null, '', null, sceneOnly);
                 if (res?.url) {
                     if (!meta.history.includes(res.url)) meta.history.push(res.url);
                     meta.url = res.url;
+                    if (sceneOnly) Object.assign(meta, res.sceneMeta);
                     meta.prompt = res.sceneMeta?.prompt || meta.prompt;
                     meta.desc = res.sceneMeta?.desc || meta.desc;
                     if (Number.isInteger(targetIdx)) {
@@ -12282,6 +12309,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             } finally {
                 generatingMore = false;
                 renderViewer();
+                if (sceneOnly && ctx().chatId === expectedChatId) await ctx().saveMetadata();
             }
         };
 
@@ -12298,6 +12326,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
                 if (Number.isInteger(targetIdx)) {
                     await attachToLastMessage(hUrl, targetIdx, meta, true, expectedChatId);
                 }
+                if (sceneOnly) await ctx().saveMetadata();
                 renderViewer();
             });
             bar.append(thumbBtn);
@@ -12309,10 +12338,11 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             generatingMore = true;
             renderViewer();
             try {
-                const res = await drawScene(null, targetIdx, meta.camMode || 'third', meta);
+                const res = await drawScene(null, targetIdx, meta.camMode || 'third', meta, null, '', null, sceneOnly);
                 if (res?.url) {
                     if (!meta.history.includes(res.url)) meta.history.push(res.url);
                     meta.url = res.url;
+                    if (sceneOnly) Object.assign(meta, res.sceneMeta);
                     if (Number.isInteger(targetIdx)) {
                         await attachToLastMessage(res.url, targetIdx, meta, true, expectedChatId);
                     }
@@ -12325,6 +12355,7 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
             } finally {
                 generatingMore = false;
                 renderViewer();
+                if (sceneOnly && ctx().chatId === expectedChatId) await ctx().saveMetadata();
             }
         });
         bar.append(moreBtn);
@@ -12344,15 +12375,18 @@ async function openSceneImageViewer(mesId, fallbackSceneObj = null) {
 
         const botRow = $('<div class="nnb-pop-row nnb-pop-links" style="margin-top:8px; justify-content:space-between; flex-wrap:wrap; gap:8px;"></div>');
         botRow.append($('<div class="menu_button"><i class="fa-solid fa-up-right-and-down-left-from-center"></i> Открыть в полном размере</div>').on('click', () => nnbOpenImageFull(curUrl)));
-        if (meta?.comicOpts?.enabled || (Array.isArray(meta?.history) && meta.history.length > 1)) {
+        if (!sceneOnly && (meta?.comicOpts?.enabled || (Array.isArray(meta?.history) && meta.history.length > 1))) {
             botRow.append($('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-rotate"></i> Новый промпт только для этой страницы</div>').on('click', async () => {
                 closePopupOf(el);
                 await rerollSpecificManhwaPageInPlace(targetIdx, meta, curUrl, true);
             }));
         }
-        botRow.append($('<div class="menu_button"><i class="fa-solid fa-camera-rotate"></i> Перерисовать всю сцену / сменить ракурс</div>').on('click', async () => {
+        if (!sceneOnly) botRow.append($('<div class="menu_button"><i class="fa-solid fa-camera-rotate"></i> Перерисовать всю сцену / сменить ракурс</div>').on('click', async () => {
             closePopupOf(el);
             await showScenePopup(targetIdx, true);
+        }));
+        if (sceneOnly) botRow.append($('<div class="menu_button"><i class="fa-solid fa-paperclip"></i> Прикрепить к последнему сообщению</div>').on('click', async () => {
+            await attachToLastMessage(meta.url, undefined, meta, false, expectedChatId);
         }));
         el.append(botRow);
     };
@@ -12368,8 +12402,8 @@ async function deleteAlbumItem(st, item) {
             st.scenes.splice(item.ref, 1);
         }
     } else if (item.kind === 'look') {
-        if (Array.isArray(st.wardrobe?.history) && item.ref >= 0 && item.ref < st.wardrobe.history.length) {
-            st.wardrobe.history[item.ref].image = '';
+        if (Array.isArray(st.wardrobe?.lookPhotos) && item.ref >= 0 && item.ref < st.wardrobe.lookPhotos.length) {
+            st.wardrobe.lookPhotos[item.ref].image = '';
         }
     }
     await commit();
@@ -12429,16 +12463,42 @@ async function offloadAllBase64InChatAndMeta(st) {
         return val;
     };
     const offloadField = async (obj, key) => {
-        if (obj && typeof obj[key] === 'string' && obj[key].startsWith('data:image/')) {
+        if (obj && typeof obj[key] === 'string') {
             obj[key] = await convertOne(obj[key]);
         }
     };
     const offloadArray = async (arr) => {
         if (!Array.isArray(arr)) return;
         for (let i = 0; i < arr.length; i++) {
-            if (typeof arr[i] === 'string' && arr[i].startsWith('data:image/')) {
+            if (typeof arr[i] === 'string') {
                 arr[i] = await convertOne(arr[i]);
             }
+        }
+    };
+    const offloadScene = async (sc) => {
+        if (!sc) return;
+        await offloadField(sc, 'url');
+        await offloadField(sc, 'cleanUnletteredUrl');
+        await offloadArray(sc.history);
+        if (sc.cleanUrlMap && typeof sc.cleanUrlMap === 'object') {
+            const nextCleanMap = {};
+            for (const [k, v] of Object.entries(sc.cleanUrlMap)) {
+                const nk = await convertOne(k);
+                const nv = await convertOne(v);
+                if (nk) nextCleanMap[nk] = nv;
+            }
+            sc.cleanUrlMap = nextCleanMap;
+        }
+        if (sc.pageMetaMap && typeof sc.pageMetaMap === 'object') {
+            const nextPageMap = {};
+            for (const [k, v] of Object.entries(sc.pageMetaMap)) {
+                const nk = await convertOne(k);
+                if (v && typeof v === 'object') {
+                    await offloadField(v, 'cleanUnletteredUrl');
+                }
+                if (nk) nextPageMap[nk] = v;
+            }
+            sc.pageMetaMap = nextPageMap;
         }
     };
     try {
@@ -12447,36 +12507,21 @@ async function offloadAllBase64InChatAndMeta(st) {
         for (let i = 0; i < chat.length; i++) {
             const m = chat[i];
             if (!m || !m.extra) continue;
-            await offloadField(m.extra, 'image');
             const sc = m.extra.nnbScene;
             if (sc) {
-                await offloadField(sc, 'url');
-                await offloadField(sc, 'cleanUnletteredUrl');
-                await offloadArray(sc.history);
-                if (sc.cleanUrlMap && typeof sc.cleanUrlMap === 'object') {
-                    const nextCleanMap = {};
-                    for (const [k, v] of Object.entries(sc.cleanUrlMap)) {
-                        const nk = await convertOne(k);
-                        const nv = await convertOne(v);
-                        if (nk) nextCleanMap[nk] = nv;
-                    }
-                    sc.cleanUrlMap = nextCleanMap;
-                }
-                if (sc.pageMetaMap && typeof sc.pageMetaMap === 'object') {
-                    const nextPageMap = {};
-                    for (const [k, v] of Object.entries(sc.pageMetaMap)) {
-                        const nk = await convertOne(k);
-                        if (v && typeof v === 'object') {
-                            await offloadField(v, 'cleanUnletteredUrl');
-                        }
-                        if (nk) nextPageMap[nk] = v;
-                    }
-                    sc.pageMetaMap = nextPageMap;
-                }
+                await offloadScene(sc);
             }
+            // Картинки поста (в т.ч. чужие и загруженные пользователем): base64 выносим в файл,
+            // а PNG на диске меняем только если это кадр нашей сцены (уже сжат выше, адрес есть в cache)
+            const offloadMsgField = async (obj, key) => {
+                if (!obj || typeof obj[key] !== 'string') return;
+                if (obj[key].startsWith('data:image/')) obj[key] = await convertOne(obj[key]);
+                else if (cache.has(obj[key])) obj[key] = cache.get(obj[key]);
+            };
+            await offloadMsgField(m.extra, 'image');
             if (Array.isArray(m.extra.media)) {
                 for (const med of m.extra.media) {
-                    await offloadField(med, 'url');
+                    await offloadMsgField(med, 'url');
                 }
                 // Если в посте с нашей сценой накопилось несколько объектов в m.extra.media (галерея Таверны),
                 // переносим их адреса в sc.history (чтобы ни один вариант не пропал!), а в m.extra.media оставляем 1 активный кадр
@@ -12498,15 +12543,11 @@ async function offloadAllBase64InChatAndMeta(st) {
                 }
             }
         }
-        for (const sc of (st.scenes || [])) await offloadField(sc, 'url');
-        if (st.lastSceneMeta) {
-            await offloadField(st.lastSceneMeta, 'url');
-            await offloadField(st.lastSceneMeta, 'cleanUnletteredUrl');
-            await offloadArray(st.lastSceneMeta.history);
-        }
+        for (const sc of (st.scenes || [])) await offloadScene(sc);
+        await offloadScene(st.lastSceneMeta);
         for (const cl of (st.wardrobe?.closet || [])) await offloadField(cl, 'image');
         for (const bx of (st.wardrobe?.box || [])) await offloadField(bx, 'image');
-        for (const hs of (st.wardrobe?.history || [])) await offloadField(hs, 'image');
+        for (const hs of (st.wardrobe?.lookPhotos || [])) await offloadField(hs, 'image');
         if (st.wardrobe?.active) {
             const wa = st.wardrobe.active;
             await offloadField(wa, 'image');
@@ -12687,7 +12728,7 @@ async function showAlbumItem(item) {
     if (item.kind === 'scene' && st?.scenes?.[item.ref]) {
         row.append($('<div class="menu_button"><i class="fa-solid fa-sliders"></i> Варианты и промпт сцены</div>').on('click', () => {
             closePopupOf(el);
-            openSceneImageViewer(st.scenes[item.ref].mesId, st.scenes[item.ref]);
+            openSceneImageViewer(st.scenes[item.ref].mesId, st.scenes[item.ref], !Number.isInteger(st.scenes[item.ref].mesId));
         }));
     }
     row.append($('<div class="menu_button" style="border-color:#d9534f; color:#ff8a84;"><i class="fa-solid fa-trash"></i> Удалить фото из альбома</div>').on('click', async () => {
@@ -12710,7 +12751,7 @@ function renderAlbum(st) {
         tools.append($('<div class="menu_button" style="padding:5px 10px; font-size:0.83em; width:auto;" title="Очистить весь альбом"><i class="fa-solid fa-trash-can"></i> Очистить весь альбом</div>').on('click', async () => {
             if (!confirm(`Удалить все фотографии (${items.length} шт.) из альбома этого чата?`)) return;
             st.scenes = [];
-            (st.wardrobe?.history || []).forEach(h => { h.image = ''; });
+            (st.wardrobe?.lookPhotos || []).forEach(h => { h.image = ''; });
             await commit();
             toastr.info('Альбом полностью очищен', '🖼 Альбом');
         }));
@@ -13229,6 +13270,10 @@ async function editQuotesForSpecificPageUrl(mesId, sceneMeta, targetUrl) {
     const baseCleanUrl = sceneMeta.cleanUrlMap[targetUrl] || curPageMeta?.cleanUnletteredUrl || sceneMeta.cleanUnletteredUrl || targetUrl;
     sceneMeta.cleanUrlMap[targetUrl] = baseCleanUrl;
     if (!parsedQ.length) {
+        if (!sceneMeta.pageMetaMap || typeof sceneMeta.pageMetaMap !== 'object') sceneMeta.pageMetaMap = {};
+        sceneMeta.pageMetaMap[baseCleanUrl] = {
+            ...(curPageMeta || {}), comicQuotes: [], comicOpts: activeComicOptsForSlide, cleanUnletteredUrl: baseCleanUrl,
+        };
         const idxInHist = Array.isArray(sceneMeta.history) ? sceneMeta.history.indexOf(targetUrl) : -1;
         if (idxInHist >= 0) sceneMeta.history[idxInHist] = baseCleanUrl;
         if (sceneMeta.url === targetUrl) sceneMeta.url = baseCleanUrl;
@@ -15934,10 +15979,13 @@ async function executeTravel(place, { skipDays = 0, companion = '', changeOutfit
             companion: companion || '',
         };
         await ctx().saveMetadata();
-        st.wardrobe.active = null;
         const occasion = `поездка: ${pl.title}`;
         const ok = await withBusy(`👗 Подбираем наряды для: ${pl.title}…`, s2 => generateOutfits(s2, occasion));
         if (ok) presentLooks();
+        else {
+            delete st.map.pendingTravel;
+            await ctx().saveMetadata();
+        }
         return;
     }
     await finalizeTravel(pl, { skipDays, companion });
@@ -16336,7 +16384,7 @@ async function toggleItemOnCounter(x) {
 
 async function sellCounterItemNow(x, inScene = false) {
     const st = store();
-    if (!st) return;
+    if (!st || !st.wardrobe.box.includes(x)) return;
     ensureCounterPrice(x, st);
     const revenue = x.sellPrice;
     const profit = Math.max(0, revenue - (x.buyPrice || 0));
@@ -16515,12 +16563,19 @@ function renderBox(st) {
         const raw = await askText(`Изменить баланс кошелька (введи новое число или +100 / -50). Сейчас: ${formatMoney(st.wallet.balance, st)}`, String(st.wallet.balance));
         if (raw === null || !raw.trim()) return;
         const s = raw.trim().replace(/\s+/g, '');
-        if (/^[+-]\d+/.test(s)) {
-            st.wallet.balance = Math.max(0, st.wallet.balance + Number(s));
-        } else {
-            const n = parsePriceNumber(s);
-            st.wallet.balance = n;
+        const relative = /^[+−-]/.test(s);
+        const amountText = relative ? s.slice(1) : s;
+        const n = parsePriceNumber(amountText);
+        if ((!/\d/.test(amountText) && !/бесплат|даром|подарок/i.test(amountText)) || !Number.isFinite(n)) {
+            toastr.warning('Не удалось распознать сумму — введи число', '💰 Кошелёк');
+            return;
         }
+        const balance = relative ? st.wallet.balance + (s[0] === '+' ? n : -n) : n;
+        if (!Number.isFinite(balance)) {
+            toastr.warning('Не удалось распознать сумму — введи число', '💰 Кошелёк');
+            return;
+        }
+        st.wallet.balance = Math.max(0, balance);
         await commit();
     });
     const curBtn = $('<div class="menu_button" style="padding:3px 8px; font-size:0.85em;" title="Сменить валюту"><i class="fa-solid fa-coins"></i> Валюта</div>').on('click', async () => {
@@ -16686,7 +16741,7 @@ function renderBox(st) {
     }
 
     // 4. 🎁 Личная шкатулка (личные вещи, не для продажи)
-    const personalList = personalBoxItems(st);
+    const personalList = (st.wardrobe.box || []).filter(x => !x.onCounter);
     const det = $('<details open class="nnb-section"><summary></summary></details>');
     det.find('summary').text(`🎁 Личная шкатулка (${personalList.length})`);
     const autoBoxLabel = $('<label class="checkbox_label" style="margin:4px 0 6px; font-size:0.88em;"><input type="checkbox"> <span>Автоматически складывать полученные по сюжету долговечные вещи в шкатулку (без еды и сладостей)</span></label>');
@@ -19636,7 +19691,7 @@ async function openWorldCreator(forceEditor = false) {
     const createBtn = $('<div class="menu_button nnb-btn-primary" style="flex:1; padding:10px 14px; font-weight:600; text-align:center;"><i class="fa-solid fa-wand-magic-sparkles"></i> Создать мир: 5 локаций + NPC + 5 нарядов, 5 духов и 5 аксессуаров с картинками</div>');
     const saveOnlyProfileBtn = $('<div class="menu_button" title="Сохранить настройки и открыть карточку персонажа"><i class="fa-solid fa-floppy-disk"></i> Только сохранить параметры</div>');
 
-    const applyBaseSettings = () => {
+    const applyBaseSettings = (preserveWallet = false) => {
         st.worldProfile = { ...cfg };
         st.direction.time = true;
         st.direction.map = true;
@@ -19650,15 +19705,16 @@ async function openWorldCreator(forceEditor = false) {
         st.time.city = cfg.city;
         const cur = detectCurrencyForPlace(cfg.countryCode, cfg.countryName, cfg.city);
         const bal = startingBalanceForWealth(cfg.wealth, cur);
-        st.wallet = { balance: bal, currency: cur };
+        if (!preserveWallet) st.wallet = { balance: bal, currency: cur };
     };
 
     saveOnlyProfileBtn.on('click', async () => {
-        applyBaseSettings();
+        const preserveWallet = Number.isFinite(st.wallet?.balance);
+        applyBaseSettings(preserveWallet);
         closePopupOf(el);
         await commit();
         renderDirection();
-        toastr.success(`Параметры сохранены! Стартовый кошелёк: ${formatMoney(st.wallet.balance, st)}`, '🌍 Создание мира');
+        toastr.success(`Параметры сохранены! ${preserveWallet ? 'Кошелёк не изменён' : 'Стартовый кошелёк'}: ${formatMoney(st.wallet.balance, st)}`, '🌍 Создание мира');
         await openCharacterCardPopup();
     });
 
@@ -21198,9 +21254,13 @@ async function nnbNpcGenerateLooks(st, n, occasion = '') {
     const cut = (x, k) => String(x || '').trim().replace(/\s+/g, ' ').slice(0, k);
     const prompt = `${SELF_CONTAINED_PROMPT_MARKER}[OOC: Roleplay paused. You are the author's assistant picking an outfit for a side character, like in a visual novel.
 Character: ${n.name}. ${cut(n.card, 900)}
-${n.appearanceEn ? `Looks (keep them; do not change hair, eyes, build): ${cut(n.appearanceEn, 300)}\n` : ''}${n.status ? `Right now: ${cut(n.status, 200)}\n` : ''}${when ? `When and where: ${when}\n` : ''}Occasion: ${occasion || 'the next scene where this character appears (work it out from the character and the moment)'}.
-${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different outfits for ${n.name} (from everyday to their boldest) for the weather and the occasion. ${names.user} is the player; this is not her outfit.
-${nnbOutfitStyleRules(n.name)}
+${n.appearanceEn ? `Looks (keep them; do not change hair, eyes, build): ${cut(n.appearanceEn, 300)}\n` : ''}${n.status ? `Right now: ${cut(n.status, 200)}\n` : ''}${when ? `When and where: ${when}\n` : ''}${occasion
+        ? `PLAYER'S REQUEST (the main requirement, it overrides the character's usual style, job, age and money): «${occasion}».
+It may be an occasion, a style, a subculture, a costume or a garment (Russian slang: «нефор / неформал» = alternative subculture look — punk, goth, emo, grunge, metal; «косплей» = costume of a character). If it names a style, costume or garment, ALL 5 outfits must clearly be exactly that — a reader must recognise it at first glance; do not water it down into the character's everyday clothes. The character's personality only picks the details (colours, pieces, accessories) inside the request.
+${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different variations of the player's request for ${n.name} (vary cut, pieces, colours and accessories), suited to the weather. ${names.user} is the player; this is not her outfit.`
+        : `Occasion: the next scene where this character appears (work it out from the character and the moment).
+${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different outfits for ${n.name} (from everyday to their boldest) for the weather and the occasion. ${names.user} is the player; this is not her outfit.`}
+${nnbOutfitStyleRules(n.name, occasion)}
 FORMAT, exactly 5 lines:
 LOOK n: title in Russian | description in Russian, 1–2 sentences: every garment with colour and fabric, shoes, accessory | EN: English tags for the artist: every garment with its colour and fabric, shoes, accessory
 Reply with the 5 LOOK lines only.]`;
@@ -22171,9 +22231,12 @@ function buildCleanNotebookStateForMigration(st, customSummary = '') {
         clone.scenes = clone.scenes.filter(sc => {
             if (!sc?.url || seen.has(sc.url)) return false;
             seen.add(sc.url);
+            delete sc.mesId;
+            sc.migrated = true;
             return true;
         }).slice(-30);
     }
+    if (clone.lastSceneMeta) delete clone.lastSceneMeta.mesId;
     if (clone.wardrobe?.active) {
         delete clone.wardrobe.active.individualImages;
         delete clone.wardrobe.active.imageHistory;
@@ -22304,14 +22367,15 @@ Write a detailed chronicle in Russian in 4 extensive sections with exactly these
     try {
         // Летопись должна быть подробной: даём большой лимит. Если провайдер его не принимает — пробуем меньше
         let sumBudget = 32000;
-        const genSum = async (pr, label) => {
+        const genSum = async (pr, label) => withBusy(label, async () => {
             for (const budget of [sumBudget, 16000, 8192]) {
                 if (budget > sumBudget) continue;
                 try {
-                    const r = await withBusy(label, () => quietGenerate(pr, budget));
+                    const r = await quietGenerate(pr, budget);
                     sumBudget = budget;
                     return r;
                 } catch (e) {
+                    if (nnbIsStopError(e)) throw e;
                     const msg = String(e?.message || e);
                     if (budget > 8192 && /max[_ ]?tokens|maxOutputTokens|max_completion|too large|exceeds|out of range|400/i.test(msg)) {
                         console.warn('[npc_notebook] summary budget', budget, 'rejected, retrying smaller:', msg);
@@ -22321,7 +22385,7 @@ Write a detailed chronicle in Russian in 4 extensive sections with exactly these
                 }
             }
             return '';
-        };
+        });
         let out = stripActionTags(cleanAnswer(await genSum(prompt, `📝 Модель составляет полную летопись всех ${total} сообщений (включая последний день)…`) || '')).trim();
         // Если ответ оборвался (нет раздела 4 или текст кончается на полуслове) — просим продолжить с места обрыва, до 3 раз
         const looksCut = t => {
@@ -23326,7 +23390,7 @@ function buildDiaryPages(st) {
         }
     });
 
-    (st.wardrobe?.history || []).forEach(h => {
+    (st.wardrobe?.lookPhotos || []).forEach(h => {
         if (h.image && h.date && dateMap.has(h.date)) {
             const p = dateMap.get(h.date);
             if (!p.images.some(im => im.url === h.image)) {
@@ -24080,8 +24144,15 @@ function placeMesButtons() {
                         await attachToLastMessage(nextUrl, mId, sceneMeta, true, expectedChatId);
                     } else {
                         const btn = $(this);
+                        const originalHtml = btn.html();
+                        const originalOpacity = this.style.opacity;
+                        const originalPointerEvents = this.style.pointerEvents;
                         btn.css({ opacity: 0.6, pointerEvents: 'none' }).html('<i class="fa-solid fa-spinner fa-spin"></i> Рисую…');
-                        await redrawSceneBySamePrompt(mId, sceneMeta);
+                        try {
+                            await redrawSceneBySamePrompt(mId, sceneMeta);
+                        } finally {
+                            if (this.isConnected) btn.html(originalHtml).css({ opacity: originalOpacity, pointerEvents: originalPointerEvents });
+                        }
                     }
                 });
                 navRow.append(prevBtn, promptToggleBtn, nextBtn);
