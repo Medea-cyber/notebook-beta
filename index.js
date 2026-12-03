@@ -5649,7 +5649,7 @@ ACC_ITEM: accessory name | description of the jewellery, watch, scarf or handbag
 // Раньше у NPC было «not generic, что он правда носил бы», а у героини — только «от уютного до яркого», и её образы выходили блёклыми.
 function nnbOutfitStyleRules(who, playerRequest = '') {
     const req = String(playerRequest || '').trim();
-    return `STYLE RULES for every outfit of ${who}${req ? ` (they only shape the details: the player's request «${req}» always wins over them, including "fit the job/age" and "put-together")` : ''}:
+    return `STYLE RULES for every outfit of ${who}${req ? ` (the player's request «${req}» wins over "job, money and age" and "put-together"; personality and taste still shape every look)` : ''}:
 — Dress ${who} like a stylist of a good visual novel: each look is a deliberate, put-together outfit, not a random set of clothes. Not generic — something ${who} would really own and love.
 — Fit ${who}'s personality, taste, job, money and age; the genre sets the mood, never the quality — no shapeless, faded, sloppy or frumpy clothes unless the text explicitly asks for it.
 — A coherent palette of 2–3 colours; at least one interesting piece (a cut, a fabric — silk, knit, leather, tweed, lace, denim — a print or a layering); fitted silhouettes; shoes that match; one statement detail (jewellery, a bag, a belt, a hair accessory).
@@ -13132,6 +13132,40 @@ async function triggerBrowserDownloadUrl(urlOrData, filename) {
     setTimeout(() => a.remove(), 250);
 }
 
+// ⬇ Скачать картинку вещи гардероба (наряд, духи, аксессуар). Если вещь — кусок общего листа (crop), вырезаем именно её
+async function nnbDownloadItemImage(item, baseName = '') {
+    if (!item?.image) return;
+    const safe = String(baseName || item.title || 'look').replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'look';
+    const isSingle = !!(item.isSingleImage || (item.imageLayout?.cols === 1 && item.imageLayout?.rows === 1));
+    const box = isSingle ? null : item.crop;
+    const whole = !box || (Number(box.w) >= 1 && Number(box.h) >= 1);
+    const ext = /\.jpe?g(?:\?|$)/i.test(item.image) || item.image.startsWith('data:image/jpeg') ? 'jpg' : 'png';
+    try {
+        if (whole) return await triggerBrowserDownloadUrl(item.image, `${safe}.${ext}`);
+        const src = item.image.startsWith('data:') ? item.image : (await fileToDataUrl(item.image) || item.image);
+        const img = await new Promise((res, rej) => {
+            const im = new Image();
+            im.onload = () => res(im);
+            im.onerror = () => rej(new Error('картинка не загрузилась'));
+            im.src = src;
+        });
+        const W = img.naturalWidth, H = img.naturalHeight;
+        const sx = Math.round(Math.max(0, Math.min(1, Number(box.x) || 0)) * W);
+        const sy = Math.round(Math.max(0, Math.min(1, Number(box.y) || 0)) * H);
+        const sw = Math.max(1, Math.min(W - sx, Math.round(Math.min(1, Number(box.w) || 1) * W)));
+        const sh = Math.max(1, Math.min(H - sy, Math.round(Math.min(1, Number(box.h) || 1) * H)));
+        const canvas = document.createElement('canvas');
+        canvas.width = sw;
+        canvas.height = sh;
+        canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+        await triggerBrowserDownloadUrl(canvas.toDataURL('image/png'), `${safe}.png`);
+    } catch (e) {
+        console.warn('[npc_notebook] download item image', e);
+        toastr.warning('Не получилось вырезать вещь из общего листа — скачиваю лист целиком', '⬇ Скачать');
+        try { await triggerBrowserDownloadUrl(item.image, `${safe}_sheet.${ext}`); } catch (e2) { toastr.error(`Не удалось скачать: ${escapeHtml(e2?.message || e2)}`, '⬇ Скачать', { escapeHtml: false }); }
+    }
+}
+
 function getCleanUrlForManhwaPage(sceneMeta, pUrl) {
     if (!sceneMeta || !pUrl) return '';
     const fromMap = sceneMeta.cleanUrlMap?.[pUrl];
@@ -14071,6 +14105,7 @@ function renderReadyAccentsBlock(st, onRefresh) {
                     await commit();
                     if (onRefresh) onRefresh();
                 });
+                if (x.image) acts.append($('<i class="fa-solid fa-download" title="Скачать картинку"></i>').on('click', e => { e.stopPropagation(); nnbDownloadItemImage(x); }));
                 acts.append(editIcon, delIcon);
                 card.append(acts);
 
@@ -14257,7 +14292,9 @@ async function openClosetPopup() {
                 await commit();
                 refreshAll();
             });
-            acts.append(wearBtn, editBtn, delBtn);
+            acts.append(wearBtn);
+            if (item.image) acts.append($('<i class="fa-solid fa-download" title="Скачать картинку образа"></i>').on('click', (e) => { e.stopPropagation(); nnbDownloadItemImage(item); }));
+            acts.append(editBtn, delBtn);
             card.append(left, acts);
             listWrap.append(card);
         });
@@ -16923,6 +16960,7 @@ function renderWardrobe(st) {
             mid.append($('<div class="nnb-npc-status" style="font-size:0.84em;"></div>').text(item.desc));
             const acts = $('<div class="nnb-actions" style="display:flex; flex-direction:column; gap:5px;"></div>');
             acts.append($('<i class="fa-solid fa-shirt" title="Надеть сейчас"></i>').on('click', () => wearFromCloset(item, '', true)));
+            if (item.image) acts.append($('<i class="fa-solid fa-download" title="Скачать картинку образа"></i>').on('click', (e) => { e.stopPropagation(); nnbDownloadItemImage(item); }));
             acts.append($('<i class="fa-solid fa-pen" title="Изменить"></i>').on('click', async () => {
                 const t = await askText('Название наряда', item.title);
                 if (t === null) return;
@@ -21255,8 +21293,9 @@ async function nnbNpcGenerateLooks(st, n, occasion = '') {
     const prompt = `${SELF_CONTAINED_PROMPT_MARKER}[OOC: Roleplay paused. You are the author's assistant picking an outfit for a side character, like in a visual novel.
 Character: ${n.name}. ${cut(n.card, 900)}
 ${n.appearanceEn ? `Looks (keep them; do not change hair, eyes, build): ${cut(n.appearanceEn, 300)}\n` : ''}${n.status ? `Right now: ${cut(n.status, 200)}\n` : ''}${when ? `When and where: ${when}\n` : ''}${occasion
-        ? `PLAYER'S REQUEST (the main requirement, it overrides the character's usual style, job, age and money): «${occasion}».
-It may be an occasion, a style, a subculture, a costume or a garment (Russian slang: «нефор / неформал» = alternative subculture look — punk, goth, emo, grunge, metal; «косплей» = costume of a character). If it names a style, costume or garment, ALL 5 outfits must clearly be exactly that — a reader must recognise it at first glance; do not water it down into the character's everyday clothes. The character's personality only picks the details (colours, pieces, accessories) inside the request.
+        ? `PLAYER'S REQUEST (the main requirement; the character's job, age and money must not stop it): «${occasion}».
+It may be an occasion, a style, a subculture, a costume or a garment (Russian slang: «нефор / неформал» = alternative subculture look — punk, goth, emo, grunge, metal; «косплей» = costume of a character). If it names a style, costume or garment, ALL 5 outfits must clearly be exactly that — a reader must recognise it at first glance; do not water it down into the character's everyday clothes.
+At the same time every look must be ${n.name}'s OWN take on the request: their personality, temperament, interests and taste from the character description above decide which version of it they would choose — the pieces, colours, fit and details (e.g. a shy bookish person picks a quieter, layered, softer version with a personal detail; a loud extrovert picks the boldest, most eye-catching one; a neat perfectionist picks a tidy, coordinated one). A reader who knows ${n.name} should recognise both the request and the character in every look.
 ${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different variations of the player's request for ${n.name} (vary cut, pieces, colours and accessories), suited to the weather. ${names.user} is the player; this is not her outfit.`
         : `Occasion: the next scene where this character appears (work it out from the character and the moment).
 ${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different outfits for ${n.name} (from everyday to their boldest) for the weather and the occasion. ${names.user} is the player; this is not her outfit.`}
