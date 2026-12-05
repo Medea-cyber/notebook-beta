@@ -1423,6 +1423,7 @@ const defaults = {
     enabled: true,
     actionPrompts: true,
     interval: 12,
+    replyMaxTokens: 16000, // длина ответа блокнота (размышление, режиссёр, сжатие…) — модели с раздумьями тратят часть лимита до ответа
     depth: 4,
     role: 0,
     maxActive: 12,
@@ -3912,20 +3913,36 @@ ${writerNote}]
     return quietGenerate(SELF_CONTAINED_PROMPT_MARKER + writerPrefix + prompt, Math.max(maxTokens, 8192));
 }
 
+// Длина ответа для запросов блокнота без своего лимита — из «Тонкой настройки».
+// Если провайдер отверг такой лимит как слишком большой — дальше в этой сессии шлём 8192.
+let nnbReplyLimitCap = 0;
+function nnbReplyLimit() {
+    const v = Math.round(Number(settings().replyMaxTokens) || 16000);
+    const lim = Math.min(65536, Math.max(1024, v));
+    return nnbReplyLimitCap ? Math.min(lim, nnbReplyLimitCap) : lim;
+}
 // При ошибке лимита (429) ждём и пробуем ещё раз
 async function quietGenerateRetry(prompt, maxTokens = 0) {
+    maxTokens = Number(maxTokens) > 0 ? Number(maxTokens) : nnbReplyLimit();
     try {
         const res = await quietGenerateOnce(prompt, maxTokens);
         // Пустой ответ при живом подключении — почти всегда модель с размышлениями (GLM, DeepSeek R1 и т.п.)
         // потратила весь лимит длины на размышление. Повторяем один раз с большим лимитом.
-        if (!String(res ?? '').trim() && maxTokens < 8192 && !nnbStopActive()) {
+        const bigger = Math.min(Math.max(8192, nnbReplyLimit()), 65536);
+        if (!String(res ?? '').trim() && maxTokens < bigger && !nnbStopActive()) {
             console.warn('[npc_notebook] empty answer, retrying with bigger responseLength');
             setStatus('Модель вернула пустой ответ — повторяю с бо́льшим лимитом длины…');
-            return await quietGenerateOnce(prompt, 8192);
+            return await quietGenerateOnce(prompt, bigger);
         }
         return res;
     } catch (err) {
         const msg = String(err?.message || err);
+        // Провайдер не принимает такой большой лимит длины — повторяем с 8192 и запоминаем до перезагрузки
+        if (!nnbIsStopError(err) && maxTokens > 8192 && /max_tokens|max_completion_tokens|maxOutputTokens|max(?:imum)? (?:output )?tokens|too (?:many|large) tokens|token limit/i.test(msg)) {
+            nnbReplyLimitCap = 8192;
+            console.warn('[npc_notebook] provider rejected max_tokens', maxTokens, '— retrying with 8192');
+            return await quietGenerateOnce(prompt, 8192);
+        }
         if (nnbIsStopError(err) || !/429|too many|rate|exhausted|quota/i.test(msg)) throw err;
         setStatus('Лимит запросов — жду 30 секунд и пробую ещё раз…');
         toastr.info('Лимит запросов у провайдера. Повторю через 30 секунд.', 'Блокнот рассказчика');
@@ -5945,7 +5962,7 @@ function imageSourceName() {
     const id = settings().imageSource;
     if (!id) return 'генерацию картинок Таверны';
     if (id === 'novelai') return `NovelAI (${settings().naiModel || 'nai-diffusion-4-5-full'})`;
-    if (id === 'openai-images') return `картинки OpenAI (${settings().imgApiModel})`;
+    if (id === 'openai-images') return `картинки по ключу (${settings().imgApiModel})`;
     const p = connectionProfiles().find(x => x.id === id);
     return p ? `профиль «${p.name}»` : 'удалённый профиль';
 }
@@ -5973,12 +5990,14 @@ async function drawViaProfile(basePrompt, refs, profileId) {
     let refusal = '';
     if (refs?.images?.length) {
         try {
+            logImageDiag('Профиль подключения: образцы лиц приложены к запросу', `${refs.images.length} шт.`);
             raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: [
                 { type: 'text', text: prompt + ' ' + refs.note },
                 ...refs.images.map(url => ({ type: 'image_url', image_url: { url } })),
             ] }], 8192, opts), 75000, 'рисунок с образцом');
             if (!extractImage(raw)) {
                 refusal = detectRefusalOrError(raw);
+                logImageDiag('Профиль подключения: с образцами картинка не пришла — рисую без них', String(refusal || '').slice(0, 300));
                 console.warn('[npc_notebook] Ref response has no image:', raw);
                 raw = null;
             }
@@ -5993,7 +6012,15 @@ async function drawViaProfile(basePrompt, refs, profileId) {
     }
     if (!raw) {
         console.log('[npc_notebook] drawViaProfile: requesting without reference...');
-        raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: prompt }], 8192, opts), 75000, 'рисунок');
+        try {
+            raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: prompt }], 8192, opts), 75000, 'рисунок');
+        } catch (e) {
+            // Прокси отдаёт эту модель только через адрес картинок (/images), а не через чат — профиль подключения тут не подходит
+            if (/media-only|only (?:for|via) image|cannot be used for text generation|images\/generations/i.test(String(e?.message || e))) {
+                throw new Error('эта модель у прокси рисует только через адрес картинок, а не через чат. В источнике картинок выбери «Картинки по ключу (адрес /images)» и впиши адрес прокси, ключ и эту модель');
+            }
+            throw e;
+        }
     }
     const url = extractImage(raw);
     if (!url) {
@@ -6072,9 +6099,13 @@ async function drawViaImagesApi(prompt, refs, size) {
             else refs.images.forEach((r, i) => fd.append('image[]', dataUrlToBlob(r), `reference${i + 1}.png`));
             fd.append('n', '1');
             if (size) fd.append('size', size);
+            logImageDiag('Картинки по ключу: образцы лиц отправлены на /images/edits', `${refs.images.length} шт., модель ${s.imgApiModel}`);
             const res = await withTimeout(imagesFetch(`${base}/images/edits`, { method: 'POST', headers: auth, body: fd }), 75000, 'рисунок с образцом');
-            return storeImage(await imagesResult(res));
+            const out = storeImage(await imagesResult(res));
+            logImageDiag('Картинки по ключу: прокси принял образцы (/images/edits ответил картинкой)', 'Если лица всё равно не похожи — прокси, вероятно, принимает образец, но не передаёт его модели');
+            return out;
         } catch (e) {
+            logImageDiag('Картинки по ключу: /images/edits не сработал — рисую без образца', String(e?.message || e).slice(0, 300));
             console.warn('[npc_notebook] images/edits failed, retrying without reference', e);
             toastr.info('С образцом лица не вышло — пробую нарисовать без него…', '🎨 Картинка', { timeOut: 4000 });
         }
@@ -6926,8 +6957,9 @@ async function ensurePicture(kind, force, onDone) {
             await ctx().saveMetadata();
         } else {
             let refs = null;
-            // Для не-NovelAI генераторов берём аватар только если включена галочка imageRef И режим референса не выключен
-            if (!isNai && (kind === 'looks' || kind === 'accents') && settings().imageRef && settings().naiCharRefMode !== 'off') {
+            // Для не-NovelAI генераторов аватар берём по галочке imageRef. Режим референса NovelAI сюда не относится:
+            // его меню скрыто, когда выбран другой генератор, и «Выкл» оттуда молча отключал образец в примерочной
+            if (!isNai && (kind === 'looks' || kind === 'accents') && settings().imageRef) {
                 const me = await personaAvatarDataUrl();
                 if (me) {
                     const note = kind === 'looks'
@@ -8327,7 +8359,7 @@ function nnbSyncOutfitMemoryWithPost(st, postText, names) {
     if (!st || !postText) return res;
     const items = nnbPostClothes(postText, names, st);
     const keyOf = n => String(n || '').toLowerCase().replace(/ё/g, 'е');
-    for (const it of items) if (it.hero && !it.remove && !it.inSpeech) (res.cats[keyOf(it.hero)] = res.cats[keyOf(it.hero)] || new Set()).add(it.cat);
+    for (const it of items) if (it.hero && !it.remove && !it.inSpeech && !nnbIsHeroineName(it.hero)) (res.cats[keyOf(it.hero)] = res.cats[keyOf(it.hero)] || new Set()).add(it.cat);
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') return res;
     const syncKey = String(postText).length + ':' + String(postText).slice(0, 60);
     if (st.heroOutfitsSyncedFor === syncKey) return res;
@@ -8339,7 +8371,7 @@ function nnbSyncOutfitMemoryWithPost(st, postText, names) {
     for (const it of items.filter(x => x.remove)) {
         const sig = it.mat || it.en;
         if (!sig) continue;
-        const holders = Object.entries(st.heroOutfits).filter(([, v]) => v?.en && (!today || !v.date || v.date === today)
+        const holders = Object.entries(st.heroOutfits).filter(([k, v]) => v?.en && !nnbIsHeroineName(v.name || k) && (!today || !v.date || v.date === today)
             && nnbOutfitTokens(v.en).some(t => nnbClothCat(t) === it.cat && t.toLowerCase().includes(sig.split(' ').pop())));
         if (holders.length !== 1) continue;
         const [k, v] = holders[0];
@@ -9713,9 +9745,40 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
             settings().comicStyleId = newId;
             saveSettings();
             fillComicStylesSel();
+            syncEditBtn();
             toastr.success(`Стиль «${escapeHtml(sName.trim())}» добавлен!`, '💬 Стиль комикса', { escapeHtml: false });
         });
-        styleRow.append(styleSel, addCustomStyleBtn);
+        // ✏️ Править свой стиль (⭐): название и описание. Пустое название — удалить стиль
+        const editCustomStyleBtn = $('<div class="menu_button" style="margin:0; padding:5px 9px; font-size:0.8em; width:auto;" title="Изменить выбранный свой стиль (⭐): название и описание. Оставь название пустым — стиль удалится"><i class="fa-solid fa-pen"></i></div>');
+        const syncEditBtn = () => editCustomStyleBtn.toggle(String(settings().comicStyleId || '').startsWith('custom_comic_'));
+        editCustomStyleBtn.on('click', async () => {
+            const list = Array.isArray(settings().customComicStyles) ? settings().customComicStyles : [];
+            const cur = list.find(x => x.id === settings().comicStyleId);
+            if (!cur) { toastr.info('Выбери свой стиль (⭐), чтобы его изменить', '💬 Стиль комикса'); return; }
+            const oldName = String(cur.name || '').replace(/^⭐\s*/, '');
+            const sName = await askText('Название стиля (оставь пустым, чтобы удалить стиль):', oldName);
+            if (sName === null) return;
+            if (!sName.trim()) {
+                settings().customComicStyles = list.filter(x => x.id !== cur.id);
+                settings().comicStyleId = 'comicbright';
+                saveSettings();
+                fillComicStylesSel();
+                syncEditBtn();
+                toastr.info(`Стиль «${escapeHtml(oldName)}» удалён`, '💬 Стиль комикса', { escapeHtml: false });
+                return;
+            }
+            const sTags = await askText('Описание стиля или теги на английском (например, допиши: a small cute chibi reaction of one character in a corner inset):', String(cur.promptEn || cur.naiTags || ''));
+            if (sTags === null || !sTags.trim()) return;
+            cur.name = '⭐ ' + sName.trim();
+            cur.naiTags = sTags.trim();
+            cur.promptEn = sTags.trim();
+            saveSettings();
+            fillComicStylesSel();
+            toastr.success(`Стиль «${escapeHtml(sName.trim())}» сохранён`, '💬 Стиль комикса', { escapeHtml: false });
+        });
+        styleSel.on('change', syncEditBtn);
+        syncEditBtn();
+        styleRow.append(styleSel, addCustomStyleBtn, editCustomStyleBtn);
         comicBox.append(styleRow);
 
         const chatArr = ctx().chat || [];
@@ -10089,7 +10152,8 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         const ident = nnbIdentityTokens(n.appearanceEn);
         const outfitKey = Object.keys(outfitMap || {}).find(k => String(k).toLowerCase().replace(/ё/g, 'е') === nm);
         out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit: outfitKey ? outfitMap[outfitKey] : '', canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
-            removed: (() => { const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
+            full: nnbIsHeroineName(n.name) && !!outfitKey, // наряд из гардероба героини — целиком
+            removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
     }
     // Слоты 1-го кадра: кому из героев какой слот. Для героя без «Внешности (англ.)» запоминаем его внешность из этого слота
     const p1 = parsePanelTextAndCharSlots(firstPanelRaw || '');
@@ -10157,7 +10221,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (h) used.add(h);
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
             if (h && h.outfit && lockClothes) {
-                out = nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null);
+                out = nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(out)) out = nnbWeightOutfitAgainstCanon(out, h.outfit);
             }
             return st ? nnbStripForeignCanonFromSlot(out, st) : out;
@@ -10172,7 +10236,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const before = d;
             if (h.ident.length) d = nnbApplyIdentityLock(d, h);
             if (h.outfit && lockClothes) {
-                d = nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null);
+                d = nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(d)) d = nnbWeightOutfitAgainstCanon(d, h.outfit);
             }
             if (d !== before) logImageDiag(`🧬 Кадр с одним героем → «${h.name}»: внешность и одежда сверены`, d.slice(-220));
@@ -10189,7 +10253,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         if (!h) return { desc: d, caps: slots }; // не можем однозначно сопоставить — лучше не трогать, чем перепутать
         used.add(h);
         const indoorsNoOuter = h.postCats && /\bindoors\b/i.test(d) && !h.postCats.has('outer');
-        const outfitToks = h.outfit && lockClothes ? nnbOutfitTokens(h.outfit).filter(t => !(indoorsNoOuter && nnbClothCat(t) === 'outer')) : [];
+        const outfitToks = h.outfit && lockClothes ? (h.full ? String(h.outfit).split(/\s*,\s*/).filter(Boolean) : nnbOutfitTokens(h.outfit)).filter(t => !(indoorsNoOuter && nnbClothCat(t) === 'outer')) : [];
         built.push(`${g === 'girl' ? '1girl' : '1boy'}, ${h.ident.join(', ')}${outfitToks.length ? `, ${outfitToks.join(', ')}` : ''}`);
     }
     if (built.every(b => b.split(',').length > 1)) {
@@ -10236,7 +10300,7 @@ function nnbWeightOutfitAgainstCanon(text, outfit) {
 }
 // Память одежды уточняется: в памяти «puffy jacket» без цвета, а в кадре появилось «white puffy jacket» — запоминаем с цветом
 function nnbUpgradeOutfitColors(st, name, text) {
-    if (!st?.heroOutfits) return false;
+    if (!st?.heroOutfits || nnbIsHeroineName(name)) return false;
     const key = String(name || '').toLowerCase().replace(/ё/g, 'е');
     const mem = st.heroOutfits[key];
     if (!mem?.en) return false;
@@ -10256,7 +10320,24 @@ function nnbUpgradeOutfitColors(st, name, text) {
     return changed;
 }
 
-function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null) {
+// Надетый наряд героини — полная замена: вся прочая одежда из кадра убирается (и та, что блокнот не знает по категориям, — бельё и т.п.)
+const NNB_WEAR_EXTRA_RE = /\b(bra|bralette|lingerie|panties|underwear|corset|bustier|stockings|thighhighs|pantyhose|tights|socks|apron|vest|waistcoat|gloves|hat|cap|beret|headband|belt|suit)\b/i;
+function nnbApplyFullOutfit(text, outfit) {
+    const parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
+    if (/\b(nude|naked|completely nude|undressing|topless|bottomless|towel only)\b/i.test(parts.join(', '))) return parts.join(', ');
+    const look = String(outfit || '').split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+    if (!look.length) return String(text || '');
+    const low = x => x.toLowerCase();
+    const inLook = t => look.some(l => low(l) === low(t));
+    const lookHasShoes = look.some(l => nnbClothCat(l) === 'shoes' && !/\bbarefoot\b/i.test(l));
+    const isWear = t => !!nnbClothCat(t) || NNB_WEAR_EXTRA_RE.test(t);
+    // босиком по тексту — оставляем, если в наряде нет обуви; прочую одежду не из наряда убираем
+    const kept = parts.filter(t => inLook(t) || (/\bbarefoot\b/i.test(t) ? !lookHasShoes : !isWear(t)));
+    const cur = low(kept.join(', '));
+    return [...kept, ...look.filter(l => !cur.includes(low(l)))].join(', ');
+}
+function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null, full = false) {
+    if (full) return nnbApplyFullOutfit(text, outfit);
     let parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
     if (Array.isArray(removed) && removed.length) parts = parts.filter(t => !removed.some(r => nnbClothCat(t) === r.cat && new RegExp(`\\b${r.sig}\\b`, 'i').test(t)));
     const lockToks = nnbOutfitTokens(outfit);
@@ -10292,6 +10373,14 @@ function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null) {
     return [...parts, ...add].join(', ');
 }
 // Память одежды в чате: { 'софия': { name, en, date } }
+// Одежду героини (игрока) блокнот сам НЕ запоминает и не снимает: только наряд, надетый в гардеробе.
+// Без него одежду в кадре берёт из поста модель-художник. (Память из постов держала старый кардиган и «раздевала» по тексту.)
+function nnbIsHeroineName(name) {
+    let u = '';
+    try { u = storyNames().user || ctx().name1 || ''; } catch (e) { u = ''; }
+    const k = x => String(x || '').toLowerCase().replace(/ё/g, 'е').trim();
+    return !!u && k(name) === k(u);
+}
 function nnbHeroOutfitMemory(st) {
     if (!st) return {};
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') st.heroOutfits = {};
@@ -10299,24 +10388,17 @@ function nnbHeroOutfitMemory(st) {
     const out = {};
     for (const [k, v] of Object.entries(st.heroOutfits)) {
         if (!v?.en) continue;
+        if (nnbIsHeroineName(v.name || k)) continue;
         if (today && v.date && v.date !== today) continue; // новый день — одежда могла смениться
         out[v.name || k] = v.en;
     }
-    // Наряд, НАДЕТЫЙ в гардеробе героини, главнее одежды, которую блокнот запомнил из постов раньше этого выбора:
-    // иначе старая запись из постов («блузка и кардиган») держала «замок одежды», и новый наряд не рисовался.
-    // Если после выбора посты сами описали другую одежду (переоделась) — побеждают посты.
+    // Героиня: только наряд, надетый в гардеробе (см. nnbIsHeroineName)
     const a = st.wardrobe?.active;
     const userName = storyNames().user;
     if (a?.status === 'worn' && a.look && userName) {
         const lookEn = String(a.look.en || '').trim() || (/[a-z]{3,}/i.test(a.look.desc || '') && !/[а-яё]/i.test(a.look.desc || '') ? a.look.desc : '');
         const ku = String(userName).toLowerCase().replace(/ё/g, 'е');
-        const memKey = Object.keys(out).find(k => String(k).toLowerCase().replace(/ё/g, 'е') === ku);
-        const mem = st.heroOutfits[ku];
-        const memNewer = mem && Number.isFinite(mem.at) && Number.isFinite(a.at) && mem.at > a.at;
-        if (lookEn && !memNewer) {
-            if (memKey) delete out[memKey];
-            out[userName] = lookEn;
-        }
+        if (lookEn && ku) out[userName] = lookEn;
     }
     // наряд, выбранный в гардеробе героя, — если на сегодня текст постов одежду не задал
     for (const n of [st.mainCharCard, ...(st.npcs || [])]) {
@@ -10328,7 +10410,7 @@ function nnbHeroOutfitMemory(st) {
     return out;
 }
 function nnbRememberHeroOutfit(st, name, en) {
-    if (!st || !name || !en) return;
+    if (!st || !name || !en || nnbIsHeroineName(name)) return;
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') st.heroOutfits = {};
     const key = String(name).toLowerCase().replace(/ё/g, 'е');
     const toks = nnbOutfitTokens(en);
@@ -11796,12 +11878,15 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     : totalPeopleCount === 2
                         ? `candid cinematic scene, characters looking at each other, interacting naturally, NOT looking at viewer, NOT looking at camera, single illustration, no text, no captions.`
                         : `candid cinematic scene, natural gaze, NOT looking at camera, single illustration, no text, no captions.`);
+        // Промпт-страница с панелями (свой промпт художника для Nano Banana и т.п.): «single illustration, no text» ей противоречит —
+        // убрал бы панели, чиби и реплики. Тогда хвост камеры не дописываем: раскладку и текст задаёт сам промпт.
+        const isPagePrompt = !isNai && /\b(multi-panel|panels?|gutters?|inset frames?|chibi)\b/i.test(desc);
         // Для NovelAI отправляем чистый промпт SCENE (как в ext-blocks-custom и на сайте NovelAI) без довешивания длинного системного cameraSuffix!
         const rawCombinedPrompt = (reuseMeta?.prompt && reuseMeta.desc === desc)
             ? splitPositiveAndNegativePrompt(reuseMeta.prompt).positive
             : (isNai
                 ? cleanForCommand(`${countPrefix}${desc}`)
-                : cleanForCommand(`${countPrefix}${desc}. ${cameraSuffix}`));
+                : cleanForCommand(isPagePrompt ? `${countPrefix}${desc}` : `${countPrefix}${desc}. ${cameraSuffix}`));
         let prompt = splitPositiveAndNegativePrompt(rawCombinedPrompt).positive;
         let targetMesIdx = sceneOnly ? -1 : (Number.isInteger(mesId) ? mesId : (ctx().chat.length - 1));
         while (targetMesIdx >= 0 && (!ctx().chat[targetMesIdx] || ctx().chat[targetMesIdx].is_system)) targetMesIdx--;
@@ -11923,7 +12008,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                         pageCastReg = nnbBuildPageCast(st, cast, framesToDraw[0] || '', outfitMap, sync.cats);
                         // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
                         pageClothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
-                        if (pageClothesChange) pageCastReg.forEach(h => { h.outfit = ''; });
+                        if (pageClothesChange) pageCastReg.forEach(h => { if (!nnbIsHeroineName(h.name)) h.outfit = ''; }); // наряд героини меняет только она сама в гардеробе
                     }
                     const panelSpeakers = (Array.isArray(rawLlmQuotes) ? rawLlmQuotes : [])
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
@@ -11977,7 +12062,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 // Для 3 кадров: 1-й landscape + 2-й и 3-й portrait; для 4 кадров (манхва 1+2+1): 1-й и 4-й landscape, 2-й и 3-й portrait
                 const isWideRowFrame = (framesToDraw.length === 3 && fIdx === 0) || (framesToDraw.length === 4 && (fIdx === 0 || fIdx === 3));
                 const frameOrient = isWebtoonStrip ? 'square' : (isWideRowFrame ? 'landscape' : 'portrait');
-                logImageDiag(`Комикс-полоса: рисуем кадр ${fIdx + 1} из ${framesToDraw.length} (${frameOrient}, слотов CHAR: ${frameRefs?.charCaptions?.length || 0})`, validatedFramePrompt);
+                logImageDiag(`Комикс-полоса: рисуем кадр ${fIdx + 1} из ${framesToDraw.length} (${frameOrient}, слотов CHAR: ${frameRefs?.charCaptions?.length || 0}, образцов лиц: ${frameRefs?.images?.length || 0}${!isNai && !settings().imageRef ? ' — галочка «Аватарки как образец лиц» выключена' : ''})`, validatedFramePrompt);
                 say(`🎨 Рисую кадр манхвы ${fIdx + 1} из ${framesToDraw.length}…`);
                 const fUrl = await withSharedKeyRetry(async () => {
                     const outUrl = await withTimeout(drawPicture(validatedFramePrompt, frameRefs, frameOrient), 120000, `кадр манхвы ${fIdx + 1}`);
@@ -19894,8 +19979,8 @@ const PANEL_HTML = `
           <input type="password" class="text_pole" id="nnb_img_key" placeholder="Ключ (sk-…)" autocomplete="off">
           <details>
             <summary>Адрес и модель</summary>
-            <input type="text" class="text_pole" id="nnb_img_base" placeholder="https://api.linkapi.ai/v1">
-            <input type="text" class="text_pole" id="nnb_img_model" placeholder="gpt-image-2-c">
+            <input type="text" class="text_pole" id="nnb_img_base" placeholder="адрес прокси, напр. https://api.linkapi.ai/v1">
+            <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель, напр. gpt-image-2-c или gemini-nano-banana-2.1">
           </details>
         </div>
         <select class="text_pole" id="nnb_img_orient" title="Формат сцен и образов">
@@ -19908,12 +19993,13 @@ const PANEL_HTML = `
           <option value="pov_hands">Ракурс сцен (🎬): POV с эффектом присутствия (рука/жест в кадре)</option>
           <option value="pov_clean">Ракурс сцен (🎬): чистый взгляд из глаз (без рук в кадре)</option>
         </select>
-        <label class="checkbox_label"><input type="checkbox" id="nnb_img_ref"> Аватар персоны как образец лица</label>
+        <label class="checkbox_label" title="Для всех генераторов, кроме NovelAI (у него свой режим референса выше)"><input type="checkbox" id="nnb_img_ref"> 🖼 Аватарки как образец лиц — твоя, персонажа и NPC в кадре (для всех генераторов, кроме NovelAI)</label>
       </details>
 
       <details class="nnb-set">
         <summary>⚙️ Тонкая настройка</summary>
         <div class="nnb-row"><label for="nnb_interval">Думать каждые N сообщений</label><input type="number" min="2" max="200" class="text_pole" id="nnb_interval"></div>
+        <div class="nnb-row"><label for="nnb_reply_max" title="Сколько токенов модель может потратить на ответ блокнота: размышление, режиссёр, сжатие, саммари. Модели с раздумьями (Gemini, GLM, DeepSeek) тратят часть лимита до ответа — если ответ обрывается, увеличь">Длина ответа блокнота (токены)</label><input type="number" min="1024" max="65536" step="1024" class="text_pole" id="nnb_reply_max"></div>
         <div class="nnb-row"><label for="nnb_depth">Глубина вставки блокнота</label><input type="number" min="0" max="50" class="text_pole" id="nnb_depth"></div>
         <div class="nnb-row"><label for="nnb_max">Максимум активных записей</label><input type="number" min="1" max="50" class="text_pole" id="nnb_max"></div>
         <div class="nnb-row"><label for="nnb_max_int">Максимум активных тайн</label><input type="number" min="1" max="20" class="text_pole" id="nnb_max_int"></div>
@@ -23774,7 +23860,7 @@ function fillImageSources() {
         sel.empty().append($('<option value=""></option>').text('Генерация картинок Таверны (Image Generation)'));
         sel.append($('<option value="novelai"></option>').text('Картинки NovelAI (V5 / V4.5 — по ключу pst-… или через Таверну)'));
         for (const p of connectionProfiles()) sel.append($('<option></option>').val(p.id).text(`Профиль: ${p.name}`));
-        sel.append($('<option value="openai-images"></option>').text('Картинки OpenAI по ключу (gpt-image)'));
+        sel.append($('<option value="openai-images"></option>').text('Картинки по ключу (адрес /images: gpt-image, Nano Banana через прокси…)'));
         if (cur && cur !== 'openai-images' && cur !== 'novelai' && !connectionProfiles().some(p => p.id === cur)) sel.append($('<option></option>').val(cur).text('(профиль удалён)'));
         sel.val(cur);
     });
@@ -25366,6 +25452,7 @@ jQuery(async () => {
     bind('nnb_scene_cam', 'sceneCameraMode');
     $('#nnb_ff_on').on('change', placeFfButton);
     bind('nnb_interval', 'interval', 'number');
+    bind('nnb_reply_max', 'replyMaxTokens', 'number');
     bind('nnb_depth', 'depth', 'number');
     bind('nnb_max', 'maxActive', 'number');
     bind('nnb_max_int', 'maxIntrigues', 'number');
