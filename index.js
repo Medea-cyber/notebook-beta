@@ -1481,6 +1481,7 @@ const defaults = {
     externalMemory: false,
     autoAppearance: true,
     customComicStyles: [],
+    comicOneImage: false, // манхва не NovelAI: каждая страница — одна картинка с панелями (быстрее, кадры мельче)
     imageRef: true,
     showToasts: true,
     hideSpoilers: false,
@@ -3802,7 +3803,12 @@ function adaptWriterNoteForTask(rawWriterNote, isComicStripTask) {
     if (!note) return '';
     if (isComicStripTask) {
         // Если в пользовательском промпте для GLM написано «Выдай ТОЛЬКО строки CAST и SCENE», заменяем это требование на формат кадров комикса, чтобы GLM не игнорировал PANEL1..4!
-        note = note.replace(/выдай\s+только\s+строки\s+CAST\s+и\s+SCENE[^\n.]*/gi, 'IN COMIC MODE output ONLY the lines CAST, PANEL1..PANEL3 (or PANEL4) and QUOTE1..QUOTE3 (or QUOTE4), WITHOUT a general SCENE line!');
+        const comicFormat = 'IN COMIC MODE output ONLY the lines CAST, PANEL1..PANEL3 (or PANEL4) and QUOTE1..QUOTE3 (or QUOTE4), WITHOUT a general SCENE line!';
+        note = note.replace(/выдай\s+только\s+строки\s+CAST\s+и\s+SCENE[^\n.]*/gi, comicFormat);
+        // То же требование по-английски («Output exactly two lines: CAST… SCENE…») — вместе со строками-образцами формата
+        note = note.replace(/output\s+(?:exactly|only)\s+(?:two|2)\s+lines[^\n]*(?:\n\s*(?:CAST|SCENE)\s*:[^\n]*)*/gi, comicFormat);
+        // Раскладка страницы в одну картинку — дело блокнота (галочка 🗞), в строках PANEL описываем только свой кадр
+        note += '\n[In comic mode each PANEL line describes ONLY its own single frame — ignore any page-layout, multi-panel, inset or chibi-placement rules above.]';
         note += '\n\n[IMPORTANT RULE FOR THE MANHWA / COMIC STORYBOARD (PANEL1..PANEL3/4):\n1) Output the lines CAST:, PANEL1:, PANEL2:, PANEL3: (and PANEL4: if 4 frames are requested) + QUOTE1:, QUOTE2:, QUOTE3: (no SCENE line!).\n2) In EVERY QUOTE line write a FULL, COMPLETE sentence up to the final full stop, exclamation or question mark, verbatim in the original language of the post (NO shortening and NO «...» in the middle!): for speech write `SPEECH | Name | text`, for inner thoughts — `THOUGHT | Name | text`, for narration — `NARRATION | a full narration sentence WITHOUT a name` (don\'t take stubs of speech verbs like «сказала она» into NARRATION — take full action sentences!). Put each QUOTE line under the number of the PANEL frame it belongs to (under a frame without people put NARRATION about that detail, under a frame with a person — their SPEECH or THOUGHT)!\n3) 🔍 EXCEPTION FOR DETAIL CLOSE-UPS (ANIMALS, OBJECTS, HANDS): the rules above about mandatory 1boy/1girl tags, full-height calibration (tall lean adult man, long male legs, wider male shoulders) and describing faces/hairstyles apply ONLY to frames with people at full/medium height! If the passage has an animal/pet (a snake, cat, dog), an important object or a tactile hand gesture — be sure to make one frame (PANEL2 or PANEL3) a CLOSE-UP OF THAT DETAIL with NO faces and NO height tags (for an animal/object: no humans, animal focus / object focus, close-up, macro shot, ...; for hands: close-up, hand focus, head out of frame, cropped). ⚠️ 18+ erotica is NOT a detail: it is a close shot with people (nsfw, explicit, 1boy, 1girl, hetero, close-up, from side, action tags + CHAR slots of both characters), both bodies connected in the frame; no head out of frame / cropped / focus on.\n4) In the other frames don\'t cram a crowd (4–7 people): draw 1–2 participants of the current moment, and for an emotional portrait use a solo shoulders/chest shot (1boy, solo, close-up, portrait, upper body or 1girl, solo, close-up, portrait, upper body).\n5) Don\'t translate metaphors literally: instead of "lion mane" on a person write "thick wild hair", instead of "greenish-pale" write "pale skin, unwell, sweatdrop".]';
     }
     return note;
@@ -9817,6 +9823,12 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
             saveSettings();
         });
         comicBox.append(ruRow);
+        const oneImgRow = $(`<label class="checkbox_label" style="margin:0 0 8px 0; font-size:0.84em;" title="Для Nano Banana, GPT и других генераторов, кроме NovelAI: модель сама раскладывает страницу на панели. Примерно втрое быстрее, но кадры мельче и менее детальные"><input type="checkbox"> 🗞 Каждая страница — одна картинка с панелями (кроме NovelAI: быстрее, кадры мельче)</label>`);
+        oneImgRow.find('input').prop('checked', !!settings().comicOneImage).on('change', function () {
+            settings().comicOneImage = $(this).prop('checked');
+            saveSettings();
+        });
+        comicBox.append(oneImgRow);
 
         const chunkRow = $('<div style="margin-bottom:8px; font-size:0.84em;"></div>');
         const chunkHead = $('<div style="font-weight:600; margin-bottom:3px;"></div>');
@@ -11983,6 +11995,35 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 }
             }
             const framesToDraw = panelPrompts.slice(0, framesCount);
+            if (!isNai && settings().comicOneImage) {
+                // 🗞 Вся страница — одна картинка: панели описываем по порядку, реплики накладывает блокнот (модель текст не пишет)
+                if (verifiedQuotes.length > 1 && framesToDraw.length > 1) verifiedQuotes = alignQuotesToPanelsSemantics(verifiedQuotes, framesToDraw);
+                const wantBubblesOne = activeComicOpts.linesMode !== 'off' && verifiedQuotes.length > 0;
+                const panelLines = framesToDraw.map((pp, i) => {
+                    const pr = parsePanelTextAndCharSlots(pp);
+                    const caps = (pr.charCaptions || []).filter(Boolean);
+                    return `Panel ${i + 1}: ${pr.prompt || pp}${caps.length ? ` — characters: ${caps.join('; ')}` : ''}`;
+                });
+                const pagePrompt = cleanForCommand([
+                    cStyle?.promptEn || '',
+                    `One single vertical page image divided into ${framesToDraw.length} panels with black borders and gutters. Layout in rows, read top to bottom: ${framesToDraw.length >= 4 ? 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom' : 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the bottom row'}. Never thin vertical strips. Every panel is a different moment of one continuous scene with a different camera angle; the same characters keep the same faces, hair and clothes in every panel.`,
+                    ...panelLines,
+                    wantBubblesOne ? 'No speech bubbles, no captions, no letters or text anywhere — leave a little empty space near the speaking character in each panel.' : 'No speech bubbles, no captions, no letters or text anywhere.',
+                ].filter(Boolean).join('\n'));
+                logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, образцов лиц: ${refs?.images?.length || 0}`, pagePrompt);
+                say('🎨 Рисую страницу манхвы одной картинкой…');
+                const rawPage = await withSharedKeyRetry(async () => {
+                    const out = await withTimeout(drawPicture(pagePrompt, refs, 'portrait'), 150000, 'страница манхвы');
+                    if (!out) throw new Error('Пустой ответ на странице');
+                    return out;
+                }, 'страница', 4, 5500);
+                url = rawPage;
+                cleanUnletteredUrl = rawPage;
+                if (wantBubblesOne && rawPage) {
+                    const lettered = await overlayComicBubblesOnDataUrl(rawPage, verifiedQuotes, activeComicOpts);
+                    if (lettered && lettered !== rawPage) url = await storeImage(lettered);
+                }
+            } else {
             let pageCastReg = null;
             let pageClothesChange = false;
             const singleFrameNaiStyle = stripMultiPanelTagsForSingleFrame(cStyle?.naiTags || '');
@@ -12088,6 +12129,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 cleanUnletteredUrl = await storeImage(stitchedCleanData);
             }
             if (!cleanUnletteredUrl) cleanUnletteredUrl = url;
+            }
         } else {
             logImageDiag(`Шаг 2/2: отправка промпта в генератор (${imageSourceName()})`, `Референсов: ${images.length} (${who.join(', ') || 'нет'}), режим референса: ${refModeSetting}`);
             const rawUrl = await withTimeout(drawPicture(prompt, refs, imgOrient()), 120000, 'рисунок сцены');
