@@ -1440,7 +1440,9 @@ const defaults = {
     imageSource: '',
     imgApiBase: 'https://api.linkapi.ai/v1',
     imgApiKey: '',
-    imgKeysByBase: {}, // ключ прокси для картинок по адресу профиля (Nano Banana на relay рисует только через адрес картинок)
+    imgKeysByBase: {},
+    flowKey: '', // Google Flow (программа GoogleFlowProxy на этом устройстве): ключ из proxy_key.txt
+    flowModel: 'nano-banana-2.1', // ключ прокси для картинок по адресу профиля (Nano Banana на relay рисует только через адрес картинок)
     imgApiModel: 'gpt-image-2-c',
     imgApiSize: '1536x1024',
     naiApiKey: '',
@@ -5758,6 +5760,7 @@ function wantImages() {
     if (!s.wardrobeImages) return false;
     if (s.imageSource === 'novelai') return true;
     if (s.imageSource === 'openai-images') return !!(s.imgApiBase && s.imgApiKey && s.imgApiModel);
+    if (s.imageSource === 'flow') return !!s.flowKey;
     if (s.imageSource) return !!ctx().ConnectionManagerRequestService?.sendRequest;
     return !!imageCommand();
 }
@@ -6007,6 +6010,7 @@ function imageSourceName() {
     if (!id) return 'генерацию картинок Таверны';
     if (id === 'novelai') return `NovelAI (${settings().naiModel || 'nai-diffusion-4-5-full'})`;
     if (id === 'openai-images') return `картинки по ключу (${settings().imgApiModel})`;
+    if (id === 'flow') return `Google Flow (${settings().flowModel || 'nano-banana-2.1'})`;
     const p = connectionProfiles().find(x => x.id === id);
     return p ? `профиль «${p.name}»` : 'удалённый профиль';
 }
@@ -6807,6 +6811,22 @@ const PIC_FIELDS = { looks: ['image', 'imageFailed'], accents: ['accentImage', '
 const activeOf = (kind, st = store()) => (kind === 'gacha' ? st?.gacha?.active : st?.wardrobe?.active);
 
 // orient: 'portrait' | 'landscape' — размер для сайта картинок и подсказка в тексте для остальных
+// Google Flow: программа GoogleFlowProxy на этом же устройстве (компьютер или Termux), отвечает как Gemini
+const NNB_FLOW_BASE = 'http://127.0.0.1:8001';
+async function nnbCheckFlow() {
+    const key = String(settings().flowKey || '').trim();
+    if (!key) { toastr.warning('Впиши ключ из файла proxy_key.txt', 'Google Flow'); return; }
+    try {
+        const res = await withTimeout(fetch(`${NNB_FLOW_BASE}/v1beta/models`, { headers: { 'x-goog-api-key': key } }), 8000, 'проверка Flow');
+        if (res.status === 401) { toastr.error('Ключ не подходит. Возьми его из файла proxy_key.txt в папке программы', 'Google Flow'); return; }
+        if (!res.ok) { toastr.error(`Программа Flow ответила ${res.status}`, 'Google Flow'); return; }
+        const j = await res.json().catch(() => null);
+        const ids = (j?.models || j?.data || []).map(m => String(m?.name || m?.id || '').replace(/^models\//, '')).filter(Boolean);
+        toastr.success(`Программа Flow запущена, ключ верный${ids.length ? `. Модели: ${ids.join(', ')}` : ''}. Вкладка flow.google.com должна быть открыта в браузере с расширением`, 'Google Flow', { timeOut: 8000 });
+    } catch (e) {
+        toastr.error('Программа Flow не отвечает на 127.0.0.1:8001. Запусти её (python main.py в папке GoogleFlowProxy) и не закрывай окно', 'Google Flow', { timeOut: 8000 });
+    }
+}
 // Профиль с моделью-картинкой: адрес и модель берём из профиля, ключ — из поля Блокнота под выбором профиля
 const nnbBaseKey = u => String(u || '').trim().toLowerCase().replace(/\/+$/, '');
 const NNB_IMAGE_MODEL_RE = /banana|image|imagen|imagine|dall-?e|flux|seedream|kolors|recraft|ideogram/i;
@@ -6823,6 +6843,11 @@ async function drawPicture(prompt, refs, orient = 'landscape') {
     if (src === 'novelai') return drawViaNovelAi(prompt, orient, refs);
     const size = orient === 'portrait' ? '1024x1536' : orient === 'square' ? '1024x1024' : '1536x1024';
     if (src === 'openai-images') return drawViaImagesApi(prompt, refs, size, orient);
+    if (src === 'flow') {
+        const fs = settings();
+        if (!fs.flowKey) throw new Error('Google Flow: впиши ключ из файла proxy_key.txt (папка программы GoogleFlowProxy) в настройках картинок Блокнота');
+        return drawViaImagesApi(prompt, refs, size, orient, { imgApiBase: NNB_FLOW_BASE, imgApiKey: fs.flowKey, imgApiModel: fs.flowModel || 'nano-banana-2.1' });
+    }
     if (src && src !== 'novelai') {
         const cfg = nnbProfileImagesCfg(src);
         if (cfg) {
@@ -7133,6 +7158,7 @@ function canDrawScene() {
     const s = settings();
     if (s.imageSource === 'novelai') return true;
     if (s.imageSource === 'openai-images') return !!(s.imgApiBase && s.imgApiKey && s.imgApiModel);
+    if (s.imageSource === 'flow') return !!s.flowKey;
     if (s.imageSource) return !!ctx().ConnectionManagerRequestService?.sendRequest;
     return !!imageCommand();
 }
@@ -20143,6 +20169,16 @@ const PANEL_HTML = `
             <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель: gemini-nano-banana-2.1, gpt-image-2, для Flow nano-banana-2.1 / nano-banana-2-lite / nano-banana-pro">
           </details>
         </div>
+        <div id="nnb_flow_api" style="display:none">
+          <input type="password" class="text_pole" id="nnb_flow_key" placeholder="Ключ из файла proxy_key.txt" autocomplete="off">
+          <select class="text_pole" id="nnb_flow_model" title="Модель Nano Banana во Flow">
+            <option value="nano-banana-2.1">Nano Banana 2.1 (основная)</option>
+            <option value="nano-banana-2-lite">Nano Banana 2 Lite (быстрее, проще)</option>
+            <option value="nano-banana-pro">Nano Banana Pro (детальнее, медленнее)</option>
+          </select>
+          <div class="menu_button" id="nnb_flow_check" style="margin:2px 0; width:auto; display:inline-block; padding:4px 10px; font-size:0.85em;">🔌 Проверить подключение</div>
+          <div style="font-size:0.8em; opacity:0.75; margin:2px 0 6px;">Адрес задан сам: http://127.0.0.1:8001. Пока рисуешь: программа GoogleFlowProxy запущена (python main.py), а в браузере с расширением Flow открыта вкладка flow.google.com, вход единственным аккаунтом Google.</div>
+        </div>
         <div id="nnb_img_prof_key_box" style="display:none">
           <input type="password" class="text_pole" id="nnb_img_prof_key" placeholder="Ключ прокси для картинок (sk-…)" autocomplete="off">
           <div style="font-size:0.8em; opacity:0.75; margin:2px 0 6px;">Для моделей-картинок (Nano Banana и др.): Блокнот рисует через адрес картинок прокси, адрес и модель берёт из профиля. Ключ запоминается для этого прокси.</div>
@@ -24025,10 +24061,14 @@ function fillImageSources() {
         sel.append($('<option value="novelai"></option>').text('Картинки NovelAI (V5 / V4.5 — по ключу pst-… или через Таверну)'));
         for (const p of connectionProfiles()) sel.append($('<option></option>').val(p.id).text(`Профиль: ${p.name}`));
         sel.append($('<option value="openai-images"></option>').text('Картинки по ключу (адрес /images: gpt-image, Nano Banana через прокси…)'));
-        if (cur && cur !== 'openai-images' && cur !== 'novelai' && !connectionProfiles().some(p => p.id === cur)) sel.append($('<option></option>').val(cur).text('(профиль удалён)'));
+        sel.append($('<option value="flow"></option>').text('Google Flow: Nano Banana по подписке Google (программа GoogleFlowProxy)'));
+        if (cur && cur !== 'openai-images' && cur !== 'flow' && cur !== 'novelai' && !connectionProfiles().some(p => p.id === cur)) sel.append($('<option></option>').val(cur).text('(профиль удалён)'));
         sel.val(cur);
     });
     $('#nnb_img_api').toggle(cur === 'openai-images');
+    $('#nnb_flow_api').toggle(cur === 'flow');
+    $('#nnb_flow_key').val(settings().flowKey || '');
+    $('#nnb_flow_model').val(settings().flowModel || 'nano-banana-2.1');
     {
         const prof = connectionProfiles().find(x => x.id === cur);
         const showKey = !!prof && NNB_IMAGE_MODEL_RE.test(String(prof.model || '')) && !!prof['api-url'];
@@ -25617,6 +25657,9 @@ jQuery(async () => {
     });
     bind('nnb_img_base', 'imgApiBase');
     bind('nnb_img_key', 'imgApiKey');
+    bind('nnb_flow_key', 'flowKey');
+    bind('nnb_flow_model', 'flowModel');
+    $('#nnb_flow_check').on('click', nnbCheckFlow);
     $('#nnb_img_prof_key').on('input change', function () {
         const prof = connectionProfiles().find(x => x.id === settings().imageSource);
         if (!prof?.['api-url']) return;
