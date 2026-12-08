@@ -12155,10 +12155,19 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     const caps = (pr.charCaptions || []).filter(Boolean);
                     return `Panel ${i + 1}: ${pr.prompt || pp}${caps.length ? ` — characters: ${caps.join('; ')}` : ''}`;
                 });
+                // Чиби: стиль, строка SCENE или кадры просят чиби → переносим описание чиби в запрос страницы и говорим, где и какого размера
+                // её рисовать (SCENE в запрос страницы не входит, и без этого чиби выходила крошечной и обрезанной краем)
+                const chibiSrc = [desc || '', ...framesToDraw].join(' . ');
+                const wantChibiInset = cStyle?.id !== 'chibi' && /\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`);
+                const chibiHint = wantChibiInset ? ((chibiSrc.match(/[^.;\n\[\]]*\bchibi\b[^.;\n\[\]]*/i) || [''])[0].trim().slice(0, 300)) : '';
+                const chibiLine = wantChibiInset
+                    ? `Add exactly one chibi figure${chibiHint ? ` (${chibiHint})` : ''}: a cute super-deformed chibi version of one character from this scene (big head, tiny body, the same hair, colors and outfit), with an exaggerated emotional reaction to the moment. It sits in the gutter between panels or tucked into a page corner, outside the panel frames, about one quarter of the page width, fully inside the page with a clear margin from every edge, never cut off by the page border. No text or speech bubble near it. Everything else on the page keeps the normal style.`
+                    : '';
                 const pagePrompt = cleanForCommand([
                     cStyle?.promptEn || '',
                     `One single vertical page image divided into ${framesToDraw.length} panels with black borders and gutters. Layout in rows, read top to bottom: ${framesToDraw.length >= 4 ? 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom' : 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the bottom row'}. Never thin vertical strips. Every panel is a different moment of one continuous scene with a different camera angle; the same characters keep the same faces, hair and clothes in every panel.`,
                     ...panelLines,
+                    chibiLine,
                     wantBubblesOne ? 'No speech bubbles, no captions, no letters or text anywhere — leave a little empty space near the speaking character in each panel.' : 'No speech bubbles, no captions, no letters or text anywhere.',
                 ].filter(Boolean).join('\n'));
                 logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, образцов лиц: ${refs?.images?.length || 0}`, pagePrompt);
