@@ -5860,6 +5860,19 @@ async function compressDataUrlIfHeavy(dataUrl, maxDim = 1536, quality = 0.92) {
 
 // Сохраняем картинку на сервер Таверны, чтобы не раздувать файл чата и оперативную память
 async function storeImage(url) {
+    // Картинка пришла ссылкой (relay и др. хранят её сутки) — скачиваем и сохраняем у себя, иначе через день она пропадёт из чата
+    if (typeof url === 'string' && /^https?:\/\//i.test(url) && !url.startsWith(location.origin)) {
+        try {
+            const res = await withTimeout(imagesFetch(url, { method: 'GET' }), 60000, 'скачивание картинки');
+            const blob = res?.ok ? await res.blob() : null;
+            if (blob && blob.type.startsWith('image/')) {
+                url = await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(String(fr.result || '')); fr.onerror = () => r(url); fr.readAsDataURL(blob); });
+            } else logImageDiag('⚠️ Картинку по ссылке скачать не вышло — сохраняю саму ссылку (у прокси она живёт ограниченное время)', `${res?.status || ''} ${url.slice(0, 120)}`);
+        } catch (e) {
+            if (nnbIsStopError(e)) throw e;
+            logImageDiag('⚠️ Картинку по ссылке скачать не вышло — сохраняю саму ссылку (у прокси она живёт ограниченное время)', String(e?.message || e).slice(0, 200));
+        }
+    }
     if (!url || typeof url !== 'string' || !url.startsWith('data:')) return url;
     const compactUrl = await compressDataUrlIfHeavy(url);
     try {
@@ -6051,7 +6064,11 @@ async function drawViaProfile(basePrompt, refs, profileId, orient = 'landscape')
             raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: prompt }], 8192, opts, imgPayload), NNB_IMG_TIMEOUT, 'рисунок');
         } catch (e) {
             // Прокси отдаёт эту модель только через адрес картинок (/images), а не через чат — профиль подключения тут не подходит
-            if (/media-only|only (?:for|via) image|cannot be used for text generation|images\/generations/i.test(String(e?.message || e))) {
+            const pModel = String(connectionProfiles().find(x => x.id === profileId)?.model || '');
+            const eTxt = String(e?.message || e) + ' ' + String(e?.cause?.message || '');
+            if (/media-only|only (?:for|via) image|cannot be used for text generation|images\/generations|image-generation|invalid_request/i.test(eTxt)
+                || (/banana|flash-image|pro-image|gpt-image|imagen|imagine/i.test(pModel) && /\b400\b|bad request|API request failed/i.test(eTxt))) {
+                logImageDiag('Профиль подключения: прокси не рисует эту модель через чат', `${pModel}: ${eTxt.slice(0, 250)}`);
                 throw new Error('эта модель у прокси рисует только через адрес картинок, а не через чат. В источнике картинок выбери «Картинки по ключу (адрес /images)» и впиши адрес прокси, ключ и эту модель');
             }
             throw e;
@@ -6113,6 +6130,8 @@ async function imagesResult(res) {
     let json = null;
     try { json = JSON.parse(text); } catch (e) { /* не JSON */ }
     if (!res.ok) throw new Error(`сайт картинок ответил ${res.status}: ${String(json?.error?.message || text).slice(0, 200)}`);
+    // Долгая картинка: прокси сразу отвечает 200, а ошибку кладёт внутрь ответа (так делает relay)
+    if (json?.error && !json?.data) throw new Error(`сайт картинок ответил ошибкой: ${String(json.error.message || json.error.code || JSON.stringify(json.error)).slice(0, 200)}`);
     const d = json?.data?.[0];
     if (d?.b64_json) return `data:image/png;base64,${d.b64_json}`;
     if (d?.url) return d.url;
@@ -20091,8 +20110,8 @@ const PANEL_HTML = `
           <input type="password" class="text_pole" id="nnb_img_key" placeholder="Ключ (sk-…)" autocomplete="off">
           <details>
             <summary>Адрес и модель</summary>
-            <input type="text" class="text_pole" id="nnb_img_base" placeholder="адрес прокси, напр. https://api.linkapi.ai/v1">
-            <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель, напр. gpt-image-2-c или gemini-nano-banana-2.1">
+            <input type="text" class="text_pole" id="nnb_img_base" placeholder="адрес прокси, напр. https://apiddt.com/v1 или https://relay.fast/v1">
+            <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель, напр. gemini-nano-banana-2.1 или gpt-image-2">
           </details>
         </div>
         <select class="text_pole" id="nnb_img_orient" title="Формат сцен и образов">
