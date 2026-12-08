@@ -1440,6 +1440,7 @@ const defaults = {
     imageSource: '',
     imgApiBase: 'https://api.linkapi.ai/v1',
     imgApiKey: '',
+    imgKeysByBase: {}, // ключ прокси для картинок по адресу профиля (Nano Banana на relay рисует только через адрес картинок)
     imgApiModel: 'gpt-image-2-c',
     imgApiSize: '1536x1024',
     naiApiKey: '',
@@ -6069,7 +6070,7 @@ async function drawViaProfile(basePrompt, refs, profileId, orient = 'landscape')
             if (/media-only|only (?:for|via) image|cannot be used for text generation|images\/generations|image-generation|invalid_request/i.test(eTxt)
                 || (/banana|flash-image|pro-image|gpt-image|imagen|imagine/i.test(pModel) && /\b400\b|bad request|API request failed/i.test(eTxt))) {
                 logImageDiag('Профиль подключения: прокси не рисует эту модель через чат', `${pModel}: ${eTxt.slice(0, 250)}`);
-                throw new Error('эта модель у прокси рисует только через адрес картинок, а не через чат. В источнике картинок выбери «Картинки по ключу (адрес /images)» и впиши адрес прокси, ключ и эту модель');
+                throw new Error('эта модель у прокси рисует только через адрес картинок, а не через чат. Впиши ключ этого прокси в поле «Ключ прокси для картинок» под выбором профиля в настройках картинок Блокнота');
             }
             throw e;
         }
@@ -6141,8 +6142,8 @@ async function imagesResult(res) {
 }
 // Nano Banana и другие картинки Gemini (но не Imagen): у прокси они работают через «родной» адрес Gemini
 const nnbIsGeminiImageModel = m => /gemini|banana/i.test(String(m || '')) && !/imagen/i.test(String(m || ''));
-async function drawViaGeminiNative(prompt, refs, orient) {
-    const s = settings();
+async function drawViaGeminiNative(prompt, refs, orient, cfg = null) {
+    const s = cfg || settings();
     const root = String(s.imgApiBase || '').replace(/\/+$/, '').replace(/\/v1(?:beta)?$/i, '');
     const url = `${root}/v1beta/models/${encodeURIComponent(String(s.imgApiModel || '').trim())}:generateContent`;
     const parts = [{ text: refs?.images?.length ? `${prompt}. ${refs.note || ''}` : prompt }];
@@ -6169,15 +6170,15 @@ async function drawViaGeminiNative(prompt, refs, orient) {
     }
     return storeImage(img);
 }
-async function drawViaImagesApi(prompt, refs, size, orient = 'landscape') {
-    const s = settings();
+async function drawViaImagesApi(prompt, refs, size, orient = 'landscape', cfg = null) {
+    const s = cfg || settings();
     const base = String(s.imgApiBase || '').replace(/\/+$/, '');
     const auth = { Authorization: `Bearer ${s.imgApiKey}` };
     console.log('[npc_notebook] drawViaImagesApi: start model=' + s.imgApiModel + ', base=' + base);
     if (nnbIsGeminiImageModel(s.imgApiModel)) {
         try {
             logImageDiag('Картинки по ключу: модель Gemini — рисую через родной адрес Gemini (generateContent)', `образцов лиц: ${refs?.images?.length || 0}, формат ${nnbAspectRatio(orient)}`);
-            const out = await drawViaGeminiNative(prompt, refs, orient);
+            const out = await drawViaGeminiNative(prompt, refs, orient, cfg);
             logImageDiag('Картинки по ключу: Gemini-адрес ответил картинкой', refs?.images?.length ? 'образцы лиц переданы самой модели (inline_data)' : 'без образцов лиц');
             return out;
         } catch (e) {
@@ -6796,11 +6797,29 @@ const PIC_FIELDS = { looks: ['image', 'imageFailed'], accents: ['accentImage', '
 const activeOf = (kind, st = store()) => (kind === 'gacha' ? st?.gacha?.active : st?.wardrobe?.active);
 
 // orient: 'portrait' | 'landscape' — размер для сайта картинок и подсказка в тексте для остальных
+// Профиль с моделью-картинкой: адрес и модель берём из профиля, ключ — из поля Блокнота под выбором профиля
+const nnbBaseKey = u => String(u || '').trim().toLowerCase().replace(/\/+$/, '');
+const NNB_IMAGE_MODEL_RE = /banana|image|imagen|imagine|dall-?e|flux|seedream|kolors|recraft|ideogram/i;
+function nnbProfileImagesCfg(profileId) {
+    const prof = connectionProfiles().find(x => x.id === profileId);
+    const base = String(prof?.['api-url'] || '').trim();
+    const model = String(prof?.model || '').trim();
+    const key = String(settings().imgKeysByBase?.[nnbBaseKey(base)] || '').trim();
+    if (!base || !model || !key || !NNB_IMAGE_MODEL_RE.test(model)) return null;
+    return { imgApiBase: base, imgApiKey: key, imgApiModel: model, profileName: prof.name };
+}
 async function drawPicture(prompt, refs, orient = 'landscape') {
     const src = settings().imageSource;
     if (src === 'novelai') return drawViaNovelAi(prompt, orient, refs);
     const size = orient === 'portrait' ? '1024x1536' : orient === 'square' ? '1024x1024' : '1536x1024';
     if (src === 'openai-images') return drawViaImagesApi(prompt, refs, size, orient);
+    if (src && src !== 'novelai') {
+        const cfg = nnbProfileImagesCfg(src);
+        if (cfg) {
+            logImageDiag(`Профиль «${cfg.profileName}»: модель ${cfg.imgApiModel} рисую через адрес картинок прокси (ключ из Блокнота)`, cfg.imgApiBase);
+            return drawViaImagesApi(prompt, refs, size, orient, cfg);
+        }
+    }
     prompt = `${prompt}, ${orient === 'portrait' ? 'vertical portrait image, 2:3' : orient === 'square' ? 'square image, 1:1' : 'wide landscape image, 3:2'}`;
     if (src) return drawViaProfile(prompt, refs, src, orient);
     const c = ctx();
@@ -20114,6 +20133,10 @@ const PANEL_HTML = `
             <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель, напр. gemini-nano-banana-2.1 или gpt-image-2">
           </details>
         </div>
+        <div id="nnb_img_prof_key_box" style="display:none">
+          <input type="password" class="text_pole" id="nnb_img_prof_key" placeholder="Ключ прокси для картинок (sk-…)" autocomplete="off">
+          <div style="font-size:0.8em; opacity:0.75; margin:2px 0 6px;">Для моделей-картинок (Nano Banana и др.): Блокнот рисует через адрес картинок прокси, адрес и модель берёт из профиля. Ключ запоминается для этого прокси.</div>
+        </div>
         <select class="text_pole" id="nnb_img_orient" title="Формат сцен и образов">
           <option value="portrait">Вертикальные картинки</option>
           <option value="landscape">Горизонтальные картинки</option>
@@ -23996,6 +24019,12 @@ function fillImageSources() {
         sel.val(cur);
     });
     $('#nnb_img_api').toggle(cur === 'openai-images');
+    {
+        const prof = connectionProfiles().find(x => x.id === cur);
+        const showKey = !!prof && NNB_IMAGE_MODEL_RE.test(String(prof.model || '')) && !!prof['api-url'];
+        $('#nnb_img_prof_key_box').toggle(showKey);
+        if (showKey) $('#nnb_img_prof_key').val(String(settings().imgKeysByBase?.[nnbBaseKey(prof['api-url'])] || '')).attr('title', `Ключ для ${prof['api-url']}`);
+    }
     $('#nnb_nai_api, #nnb_book_nai_api').toggle(cur === 'novelai');
     $('#nnb_nai_key, #nnb_book_nai_key').val(settings().naiApiKey || '');
     $('#nnb_nai_model, #nnb_book_nai_model').val(settings().naiModel || 'nai-diffusion-5-full-medium');
@@ -25578,6 +25607,14 @@ jQuery(async () => {
     });
     bind('nnb_img_base', 'imgApiBase');
     bind('nnb_img_key', 'imgApiKey');
+    $('#nnb_img_prof_key').on('input change', function () {
+        const prof = connectionProfiles().find(x => x.id === settings().imageSource);
+        if (!prof?.['api-url']) return;
+        if (!settings().imgKeysByBase || typeof settings().imgKeysByBase !== 'object') settings().imgKeysByBase = {};
+        const v = String($(this).val() || '').trim();
+        if (v) settings().imgKeysByBase[nnbBaseKey(prof['api-url'])] = v; else delete settings().imgKeysByBase[nnbBaseKey(prof['api-url'])];
+        saveSettings();
+    });
     bind('nnb_img_model', 'imgApiModel');
     bind('nnb_img_orient', 'imgOrientation');
     // 2.1.2: страница манхвы одной картинкой включена по умолчанию (для Nano Banana, GPT и др., NovelAI рисует кадры по-прежнему)
