@@ -5402,7 +5402,7 @@ function auraInjection(st) {
     return `[Talisman: ${storyNames().user} wears ${au.title}${au.desc ? ` — ${au.desc}` : ''}. A faint aura lingers around her${au.effects ? `: ${au.effects}` : ''}. Barely perceptible, on the level of mood and coincidences; nobody speaks of magic directly.]`;
 }
 
-// ================= Наряд из гардероба снимается сам, когда он уже не к месту =================
+// ================= Наряд из гардероба снимается сам только с наступлением нового дня =================
 // Где герои сейчас: шапка последнего поста [Location: …] / [Локация: …], иначе текущее место на карте
 function nnbCurrentLocationText(st) {
     try {
@@ -5415,21 +5415,10 @@ function nnbCurrentLocationText(st) {
     const pl = (st?.map?.places || []).find(p => p.id === st.map.current);
     return String(pl?.title || pl?.name || '').trim();
 }
-function nnbLocationKey(txt) {
-    // «Квартира Ани, прихожая» → «квартира ани»: комнату внутри того же места сменой локации не считаем
-    return String(txt || '').toLowerCase().replace(/ё/g, 'е').split(/[,.;:(]/)[0].replace(/\s+/g, ' ').trim();
-}
-const NNB_SWIMWEAR_RE = /купальн|бикини|монокини|плавк|парео|swim|bikini|monokini|trunks|sarong/i;
-const NNB_WATER_PLACE_RE = /бассейн|пляж|бан[яеиюь]|терм|саун|парилк|парн|купел|мор[еяю]|озер|рек[аеиу]|спа(?![а-яё])|аквапарк|душ|pool|beach|sauna|bath|onsen|spa\b|lake|sea\b/i;
 function nnbOutfitStaleReason(st) {
     const a = st?.wardrobe?.active;
     if (!a || a.status !== 'worn' || !a.look) return '';
-    const lookTxt = `${a.look.title || ''} ${a.look.desc || ''} ${a.look.en || ''} ${a.occasion || ''}`;
-    const locNow = nnbCurrentLocationText(st);
-    if (locNow && NNB_SWIMWEAR_RE.test(lookTxt) && !NNB_WATER_PLACE_RE.test(locNow)) return `купальный наряд, а сейчас «${locNow}»`;
-    if (locNow && a.wornPlace && nnbLocationKey(locNow) && nnbLocationKey(a.wornPlace) && nnbLocationKey(locNow) !== nnbLocationKey(a.wornPlace)) {
-        return `сменилась локация («${a.wornPlace}» → «${locNow}»)`;
-    }
+    // Снятие по смене локации и «купальник не у воды» убрано: работало криво, наряд меняют вручную
     if (a.date && st.time?.date && a.date !== st.time.date) return 'наступил новый день';
     return '';
 }
@@ -11987,6 +11976,20 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 }
             }
         }
+        // Образец одежды: фото надетого образа из примерочной (не NovelAI; {{user}} в кадре и не вид от первого лица)
+        let outfitRefNo = 0;
+        try {
+            const wa = (!isNai && !noOneInFrame && !isPov && st?.direction?.wardrobe && inFrame(names.user)) ? st.wardrobe?.active : null;
+            const lookImg = wa?.status === 'worn' ? String(wa.look?.image || '') : '';
+            if (lookImg && images.length < 5) {
+                const img = await fileToDataUrl(lookImg);
+                if (img) {
+                    images.push(img);
+                    outfitRefNo = images.length;
+                    logImageDiag(`👗 Образец одежды: фото образа «${wa.look.title || ''}» (картинка ${outfitRefNo})`);
+                }
+            }
+        } catch (e) { /* ignore */ }
         // Проверяем, есть ли в CAST персонажи/NPC, у которых НЕ оказалось картинки-референса (из-за чего GPT раньше рисовал только тех, чьи аватары прикреплены!)
         const unreferencedInCast = noOneInFrame ? [] : cast.filter(cName => !who.some(wName => norm(wName).includes(cName) || cName.includes(norm(wName))));
         const totalPeopleCount = noOneInFrame ? 0 : Math.max(cast.length, who.length);
@@ -12017,7 +12020,11 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 extraNeg,
                 charCaptions,
                 note: images.length
-                    ? `The attached pictures are character references, in this order: ${who.map((n, i) => `${i + 1}) ${n}`).join(', ')}. ${styleInstruction} Clothing, adult body proportions, pose and setting must strictly follow the text description.${unrefNote} ${gazeNote}`
+                    ? [
+                        who.length ? `The attached pictures are character references, in this order: ${who.map((n, i) => `${i + 1}) ${n}`).join(', ')}. ${styleInstruction}` : '',
+                        outfitRefNo ? `Picture ${outfitRefNo} is not another person: it shows ${names.user}'s current outfit. Dress ${names.user} in exactly these clothes (the same garments, colors, cut, fabric and details) in this scene; take only the clothes from it, not the face, pose, framing or background.` : '',
+                        `${outfitRefNo ? `Everyone else's clothing, adult` : 'Clothing, adult'} body proportions, pose and setting must strictly follow the text description.${unrefNote} ${gazeNote}`,
+                    ].filter(Boolean).join(' ')
                     : '',
             }
             : null;
