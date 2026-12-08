@@ -5990,7 +5990,8 @@ function nnbStopAll() {
     try { toastr.info('Все генерации блокнота остановлены', 'Блокнот рассказчика'); } catch (e) { /* ignore */ }
 }
 // Nano Banana Pro и gpt-image с образцами думают дольше минуты — 75 сек. обрывали картинку, а с образцом молча шли рисовать без него
-const NNB_IMG_TIMEOUT = 180000;
+// Google Flow через локальный прокси (капча, затем при 2K ещё увеличение) отвечает до 3–4 минут
+const NNB_IMG_TIMEOUT = 240000;
 function withTimeout(promise, ms, what) {
     if (nnbStopActive()) return Promise.reject(nnbStopError());
     let t;
@@ -6147,9 +6148,11 @@ async function drawViaGeminiNative(prompt, refs, orient, cfg = null) {
     const root = String(s.imgApiBase || '').replace(/\/+$/, '').replace(/\/v1(?:beta)?$/i, '');
     const url = `${root}/v1beta/models/${encodeURIComponent(String(s.imgApiModel || '').trim())}:generateContent`;
     const parts = [{ text: refs?.images?.length ? `${prompt}. ${refs.note || ''}` : prompt }];
+    // Локальный прокси Google Flow (127.0.0.1:8001) читает образец только как inlineData; relay проверен с inline_data
+    const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:|\/|$)/i.test(root);
     for (const r of (refs?.images || []).slice(0, 4)) {
         const m = String(r || '').match(/^data:([^;,]+);base64,(.+)$/);
-        if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+        if (m) parts.push(isLocal ? { inlineData: { mimeType: m[1], data: m[2] } } : { inline_data: { mime_type: m[1], data: m[2] } });
     }
     const body = { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nnbAspectRatio(orient) } } };
     const res = await withTimeout(imagesFetch(url, { method: 'POST', headers: { 'x-goog-api-key': s.imgApiKey, Authorization: `Bearer ${s.imgApiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), NNB_IMG_TIMEOUT, 'рисунок Gemini');
@@ -6157,11 +6160,18 @@ async function drawViaGeminiNative(prompt, refs, orient, cfg = null) {
     let json = null;
     try { json = JSON.parse(text); } catch (e) { /* не JSON */ }
     if (!res.ok) {
-        const err = new Error(`Gemini-адрес прокси ответил ${res.status}: ${String(json?.error?.message || text).slice(0, 200)}`);
-        err.nnbRoute = true; // адрес не подошёл — можно пробовать /images
+        const emsg = String(json?.error?.message || (typeof json?.error === 'string' ? json.error : '') || text);
+        const err = new Error(`Gemini-адрес прокси ответил ${res.status}: ${emsg.slice(0, 300)}`);
+        // Пробовать адрес /images есть смысл, только если у прокси нет такого адреса; ошибки самого генератора (капча, фильтр) показываем как есть
+        err.nnbRoute = [404, 405, 501].includes(res.status) || (res.status === 400 && /not (?:found|supported)|unsupported|no route|unknown (?:url|endpoint|path)/i.test(emsg));
         throw err;
     }
-    const img = extractImage(json ?? text);
+    let img = extractImage(json ?? text);
+    // Прокси Flow, если не смог скачать картинку, присылает ссылку на неё текстом
+    if (!img) {
+        const t = (json?.candidates?.[0]?.content?.parts || []).map(x => x?.text).filter(Boolean).join(' ').trim();
+        if (/^https:\/\/\S+$/.test(t)) img = t;
+    }
     if (!img) {
         const c0 = json?.candidates?.[0];
         const why = json?.promptFeedback?.blockReason || c0?.finishReason || '';
@@ -20129,8 +20139,8 @@ const PANEL_HTML = `
           <input type="password" class="text_pole" id="nnb_img_key" placeholder="Ключ (sk-…)" autocomplete="off">
           <details>
             <summary>Адрес и модель</summary>
-            <input type="text" class="text_pole" id="nnb_img_base" placeholder="адрес прокси, напр. https://apiddt.com/v1 или https://relay.fast/v1">
-            <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель, напр. gemini-nano-banana-2.1 или gpt-image-2">
+            <input type="text" class="text_pole" id="nnb_img_base" placeholder="адрес прокси: https://apiddt.com/v1, https://relay.fast/v1 или Google Flow http://127.0.0.1:8001">
+            <input type="text" class="text_pole" id="nnb_img_model" placeholder="модель: gemini-nano-banana-2.1, gpt-image-2, для Flow nano-banana-2.1 / nano-banana-2-lite / nano-banana-pro">
           </details>
         </div>
         <div id="nnb_img_prof_key_box" style="display:none">
