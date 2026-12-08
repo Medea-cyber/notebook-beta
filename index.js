@@ -6189,7 +6189,7 @@ async function drawViaImagesApi(prompt, refs, size, orient = 'landscape', cfg = 
         try {
             logImageDiag('Картинки по ключу: модель Gemini — рисую через родной адрес Gemini (generateContent)', `образцов лиц: ${refs?.images?.length || 0}, формат ${nnbAspectRatio(orient)}`);
             const out = await drawViaGeminiNative(prompt, refs, orient, cfg);
-            logImageDiag('Картинки по ключу: Gemini-адрес ответил картинкой', refs?.images?.length ? 'образцы лиц переданы самой модели (inline_data)' : 'без образцов лиц');
+            logImageDiag('Картинки по ключу: Gemini-адрес ответил картинкой', refs?.images?.length ? 'образцы лиц переданы самой модели' : 'без образцов лиц');
             return out;
         } catch (e) {
             if (nnbIsStopError(e) || !e?.nnbRoute) throw e;
