@@ -1481,7 +1481,7 @@ const defaults = {
     externalMemory: false,
     autoAppearance: true,
     customComicStyles: [],
-    comicOneImage: false, // манхва не NovelAI: каждая страница — одна картинка с панелями (быстрее, кадры мельче)
+    comicOneImage: true, // манхва не NovelAI: каждая страница — одна картинка с панелями (быстрее, кадры мельче)
     imageRef: true,
     showToasts: true,
     hideSpoilers: false,
@@ -5766,6 +5766,27 @@ function connectionProfiles() {
 
 // Ищем картинку в ответе модели: data-URL или ссылка на картинку
 function extractImage(raw) {
+    // Gemini (Nano Banana) отдаёт картинку частью inlineData / inline_data — без приставки data:image.
+    // Берём последнюю «чистовую» картинку (у Nano Banana Pro бывают черновые картинки размышления с thought: true)
+    try {
+        const obj = typeof raw === 'string' ? (/^\s*[{[]/.test(raw) ? JSON.parse(raw) : null) : raw;
+        const found = [];
+        const walk = (o, depth) => {
+            if (!o || typeof o !== 'object' || depth > 9) return;
+            if (Array.isArray(o)) { o.forEach(x => walk(x, depth + 1)); return; }
+            const inl = o.inlineData || o.inline_data;
+            if (inl && typeof inl.data === 'string' && inl.data.length > 100) {
+                const mime = String(inl.mimeType || inl.mime_type || 'image/png');
+                if (/^image\//i.test(mime)) found.push({ url: `data:${mime};base64,${inl.data}`, thought: !!o.thought });
+            }
+            if (typeof o.b64_json === 'string' && o.b64_json.length > 100) found.push({ url: `data:image/png;base64,${o.b64_json}`, thought: false });
+            for (const k of Object.keys(o)) if (k !== 'inlineData' && k !== 'inline_data') walk(o[k], depth + 1);
+        };
+        walk(obj, 0);
+        const fin = found.filter(f => !f.thought);
+        if (fin.length) return fin[fin.length - 1].url;
+        if (found.length) return found[found.length - 1].url;
+    } catch (e) { /* не JSON — ищем картинку в тексте */ }
     const text = typeof raw === 'string' ? raw : JSON.stringify(raw ?? '');
     let m = text.match(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+/i);
     if (m) return m[0];
@@ -5954,6 +5975,8 @@ function nnbStopAll() {
     try { setStatus?.('⏹ Остановлено'); } catch (e) { /* ignore */ }
     try { toastr.info('Все генерации блокнота остановлены', 'Блокнот рассказчика'); } catch (e) { /* ignore */ }
 }
+// Nano Banana Pro и gpt-image с образцами думают дольше минуты — 75 сек. обрывали картинку, а с образцом молча шли рисовать без него
+const NNB_IMG_TIMEOUT = 180000;
 function withTimeout(promise, ms, what) {
     if (nnbStopActive()) return Promise.reject(nnbStopError());
     let t;
@@ -5986,11 +6009,17 @@ function detectRefusalOrError(raw) {
 }
 
 // refs: { images: [dataUrl…], note: 'что делать с образцами' } или null
-async function drawViaProfile(basePrompt, refs, profileId) {
+function nnbAspectRatio(orient) {
+    return orient === 'portrait' ? '2:3' : orient === 'square' ? '1:1' : '3:2';
+}
+async function drawViaProfile(basePrompt, refs, profileId, orient = 'landscape') {
     const svc = ctx().ConnectionManagerRequestService;
     if (!svc?.sendRequest) throw new Error('в этой версии Таверны нет менеджера подключений');
     const prompt = basePrompt + '. Generate this image.';
     const opts = { stream: false, extractData: false, includePreset: false };
+    // Без пресета Таверна не передаёт галочку «Запрашивать картинки»: Gemini (Nano Banana) через Google AI Studio
+    // и OpenRouter тогда отвечают только текстом. Просим картинку и формат явно.
+    const imgPayload = { request_images: true, request_image_aspect_ratio: nnbAspectRatio(orient) };
     console.log('[npc_notebook] drawViaProfile: start profileId=' + profileId + ', prompt len=' + prompt.length + ', refs=' + (refs?.images?.length || 0));
     let raw = null;
     let refusal = '';
@@ -6000,7 +6029,7 @@ async function drawViaProfile(basePrompt, refs, profileId) {
             raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: [
                 { type: 'text', text: prompt + ' ' + refs.note },
                 ...refs.images.map(url => ({ type: 'image_url', image_url: { url } })),
-            ] }], 8192, opts), 75000, 'рисунок с образцом');
+            ] }], 8192, opts, imgPayload), NNB_IMG_TIMEOUT, 'рисунок с образцом');
             if (!extractImage(raw)) {
                 refusal = detectRefusalOrError(raw);
                 logImageDiag('Профиль подключения: с образцами картинка не пришла — рисую без них', String(refusal || '').slice(0, 300));
@@ -6019,7 +6048,7 @@ async function drawViaProfile(basePrompt, refs, profileId) {
     if (!raw) {
         console.log('[npc_notebook] drawViaProfile: requesting without reference...');
         try {
-            raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: prompt }], 8192, opts), 75000, 'рисунок');
+            raw = await withTimeout(svc.sendRequest(profileId, [{ role: 'user', content: prompt }], 8192, opts, imgPayload), NNB_IMG_TIMEOUT, 'рисунок');
         } catch (e) {
             // Прокси отдаёт эту модель только через адрес картинок (/images), а не через чат — профиль подключения тут не подходит
             if (/media-only|only (?:for|via) image|cannot be used for text generation|images\/generations/i.test(String(e?.message || e))) {
@@ -6091,11 +6120,52 @@ async function imagesResult(res) {
     if (any) return any;
     throw new Error('сайт картинок ответил без картинки');
 }
-async function drawViaImagesApi(prompt, refs, size) {
+// Nano Banana и другие картинки Gemini (но не Imagen): у прокси они работают через «родной» адрес Gemini
+const nnbIsGeminiImageModel = m => /gemini|banana/i.test(String(m || '')) && !/imagen/i.test(String(m || ''));
+async function drawViaGeminiNative(prompt, refs, orient) {
+    const s = settings();
+    const root = String(s.imgApiBase || '').replace(/\/+$/, '').replace(/\/v1(?:beta)?$/i, '');
+    const url = `${root}/v1beta/models/${encodeURIComponent(String(s.imgApiModel || '').trim())}:generateContent`;
+    const parts = [{ text: refs?.images?.length ? `${prompt}. ${refs.note || ''}` : prompt }];
+    for (const r of (refs?.images || []).slice(0, 4)) {
+        const m = String(r || '').match(/^data:([^;,]+);base64,(.+)$/);
+        if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
+    }
+    const body = { contents: [{ role: 'user', parts }], generationConfig: { responseModalities: ['TEXT', 'IMAGE'], imageConfig: { aspectRatio: nnbAspectRatio(orient) } } };
+    const res = await withTimeout(imagesFetch(url, { method: 'POST', headers: { 'x-goog-api-key': s.imgApiKey, Authorization: `Bearer ${s.imgApiKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), NNB_IMG_TIMEOUT, 'рисунок Gemini');
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (e) { /* не JSON */ }
+    if (!res.ok) {
+        const err = new Error(`Gemini-адрес прокси ответил ${res.status}: ${String(json?.error?.message || text).slice(0, 200)}`);
+        err.nnbRoute = true; // адрес не подошёл — можно пробовать /images
+        throw err;
+    }
+    const img = extractImage(json ?? text);
+    if (!img) {
+        const c0 = json?.candidates?.[0];
+        const why = json?.promptFeedback?.blockReason || c0?.finishReason || '';
+        const said = (c0?.content?.parts || []).map(x => x?.text).filter(Boolean).join(' ').slice(0, 200);
+        throw new Error(`Gemini ответил без картинки${why ? ` (${why})` : ''}${said ? `: «${said}»` : ''}`);
+    }
+    return storeImage(img);
+}
+async function drawViaImagesApi(prompt, refs, size, orient = 'landscape') {
     const s = settings();
     const base = String(s.imgApiBase || '').replace(/\/+$/, '');
     const auth = { Authorization: `Bearer ${s.imgApiKey}` };
     console.log('[npc_notebook] drawViaImagesApi: start model=' + s.imgApiModel + ', base=' + base);
+    if (nnbIsGeminiImageModel(s.imgApiModel)) {
+        try {
+            logImageDiag('Картинки по ключу: модель Gemini — рисую через родной адрес Gemini (generateContent)', `образцов лиц: ${refs?.images?.length || 0}, формат ${nnbAspectRatio(orient)}`);
+            const out = await drawViaGeminiNative(prompt, refs, orient);
+            logImageDiag('Картинки по ключу: Gemini-адрес ответил картинкой', refs?.images?.length ? 'образцы лиц переданы самой модели (inline_data)' : 'без образцов лиц');
+            return out;
+        } catch (e) {
+            if (nnbIsStopError(e) || !e?.nnbRoute) throw e;
+            logImageDiag('Картинки по ключу: родной адрес Gemini не подошёл — пробую адрес /images', String(e?.message || e).slice(0, 300));
+        }
+    }
     if (refs?.images?.length) {
         try {
             const fd = new FormData();
@@ -6106,7 +6176,7 @@ async function drawViaImagesApi(prompt, refs, size) {
             fd.append('n', '1');
             if (size) fd.append('size', size);
             logImageDiag('Картинки по ключу: образцы лиц отправлены на /images/edits', `${refs.images.length} шт., модель ${s.imgApiModel}`);
-            const res = await withTimeout(imagesFetch(`${base}/images/edits`, { method: 'POST', headers: auth, body: fd }), 75000, 'рисунок с образцом');
+            const res = await withTimeout(imagesFetch(`${base}/images/edits`, { method: 'POST', headers: auth, body: fd }), NNB_IMG_TIMEOUT, 'рисунок с образцом');
             const out = storeImage(await imagesResult(res));
             logImageDiag('Картинки по ключу: прокси принял образцы (/images/edits ответил картинкой)', 'Если лица всё равно не похожи — прокси, вероятно, принимает образец, но не передаёт его модели');
             return out;
@@ -6118,7 +6188,7 @@ async function drawViaImagesApi(prompt, refs, size) {
     }
     const body = { model: s.imgApiModel, prompt, n: 1 };
     if (size) body.size = size;
-    const res = await withTimeout(imagesFetch(`${base}/images/generations`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), 75000, 'рисунок');
+    const res = await withTimeout(imagesFetch(`${base}/images/generations`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), NNB_IMG_TIMEOUT, 'рисунок');
     return storeImage(await imagesResult(res));
 }
 
@@ -6711,9 +6781,9 @@ async function drawPicture(prompt, refs, orient = 'landscape') {
     const src = settings().imageSource;
     if (src === 'novelai') return drawViaNovelAi(prompt, orient, refs);
     const size = orient === 'portrait' ? '1024x1536' : orient === 'square' ? '1024x1024' : '1536x1024';
-    if (src === 'openai-images') return drawViaImagesApi(prompt, refs, size);
+    if (src === 'openai-images') return drawViaImagesApi(prompt, refs, size, orient);
     prompt = `${prompt}, ${orient === 'portrait' ? 'vertical portrait image, 2:3' : orient === 'square' ? 'square image, 1:1' : 'wide landscape image, 3:2'}`;
-    if (src) return drawViaProfile(prompt, refs, src);
+    if (src) return drawViaProfile(prompt, refs, src, orient);
     const c = ctx();
     const cmd = imageCommand();
     if (!cmd) throw new Error('генерация картинок не подключена');
@@ -12013,7 +12083,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, образцов лиц: ${refs?.images?.length || 0}`, pagePrompt);
                 say('🎨 Рисую страницу манхвы одной картинкой…');
                 const rawPage = await withSharedKeyRetry(async () => {
-                    const out = await withTimeout(drawPicture(pagePrompt, refs, 'portrait'), 150000, 'страница манхвы');
+                    const out = await withTimeout(drawPicture(pagePrompt, refs, 'portrait'), NNB_IMG_TIMEOUT + 60000, 'страница манхвы');
                     if (!out) throw new Error('Пустой ответ на странице');
                     return out;
                 }, 'страница', 4, 5500);
@@ -12106,7 +12176,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 logImageDiag(`Комикс-полоса: рисуем кадр ${fIdx + 1} из ${framesToDraw.length} (${frameOrient}, слотов CHAR: ${frameRefs?.charCaptions?.length || 0}, образцов лиц: ${frameRefs?.images?.length || 0}${!isNai && !settings().imageRef ? ' — галочка «Аватарки как образец лиц» выключена' : ''})`, validatedFramePrompt);
                 say(`🎨 Рисую кадр манхвы ${fIdx + 1} из ${framesToDraw.length}…`);
                 const fUrl = await withSharedKeyRetry(async () => {
-                    const outUrl = await withTimeout(drawPicture(validatedFramePrompt, frameRefs, frameOrient), 120000, `кадр манхвы ${fIdx + 1}`);
+                    const outUrl = await withTimeout(drawPicture(validatedFramePrompt, frameRefs, frameOrient), isNai ? 120000 : NNB_IMG_TIMEOUT + 60000, `кадр манхвы ${fIdx + 1}`);
                     if (!outUrl) throw new Error(`Пустой ответ на кадре ${fIdx + 1}`);
                     return outUrl;
                 }, `кадр ${fIdx + 1}/${framesToDraw.length}`, 4, 5500);
@@ -12132,7 +12202,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             }
         } else {
             logImageDiag(`Шаг 2/2: отправка промпта в генератор (${imageSourceName()})`, `Референсов: ${images.length} (${who.join(', ') || 'нет'}), режим референса: ${refModeSetting}`);
-            const rawUrl = await withTimeout(drawPicture(prompt, refs, imgOrient()), 120000, 'рисунок сцены');
+            const rawUrl = await withTimeout(drawPicture(prompt, refs, imgOrient()), isNai ? 120000 : NNB_IMG_TIMEOUT + 60000, 'рисунок сцены');
             url = rawUrl;
             // Если это комикс в NovelAI и включены реплики из поста — накладываем аккуратные русские облачка реплик (а чистую версию без текста тоже сохраняем в историю поста!)
             if (activeComicOpts?.enabled && isNai && activeComicOpts.linesMode !== 'off' && verifiedQuotes.length > 0 && rawUrl) {
@@ -14042,7 +14112,7 @@ async function drawClosetSheetBatch(st, items) {
     const prompt = cleanForCommand(`character outfit sheet, the same ${who} shown ${n} times side by side in a single row, each figure centered in its own equal column of the image, ${common}, ` +
         batch.map((o, i) => `${pos[i]} from the left wearing ${o.en || o.desc || o.title}`).join('; ') + ', no text, no captions');
     let refs = null;
-    if (settings().imageRef && settings().naiCharRefMode !== 'off') {
+    if (settings().imageRef && (settings().imageSource !== 'novelai' || settings().naiCharRefMode !== 'off')) {
         const me = await personaAvatarDataUrl();
         if (me) {
             refs = { images: [me], note: 'The input picture is the reference: keep exactly this character — the same face, hair, eyes and body — and only change the clothes.' };
@@ -25491,6 +25561,12 @@ jQuery(async () => {
     bind('nnb_img_key', 'imgApiKey');
     bind('nnb_img_model', 'imgApiModel');
     bind('nnb_img_orient', 'imgOrientation');
+    // 2.1.2: страница манхвы одной картинкой включена по умолчанию (для Nano Banana, GPT и др., NovelAI рисует кадры по-прежнему)
+    if (!settings().comicOneImageV212) {
+        settings().comicOneImage = true;
+        settings().comicOneImageV212 = true;
+        saveSettings();
+    }
     bind('nnb_scene_cam', 'sceneCameraMode');
     $('#nnb_ff_on').on('change', placeFfButton);
     bind('nnb_interval', 'interval', 'number');
