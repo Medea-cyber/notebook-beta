@@ -9162,6 +9162,11 @@ async function overlayComicBubblesOnDataUrl(imageUrl, quotes, comicOpts = null) 
                 if (!validQuotes.length) { resolve(imageUrl); return; }
 
                 // Если это склеенная страница манхвы (3 или 4 фрейма) или вертикальный вебтун — используем единую пофреймовую раскладку облачков внизу каждого фрейма!
+                if (Array.isArray(comicOpts?.pageLayoutRects) && comicOpts.pageLayoutRects.length) {
+                    drawManhwaBubblesOnCanvas(ctx2d, nnbPageLayoutRects(ctx2d, W, H, comicOpts.pageLayoutRects), validQuotes);
+                    resolve(cv.toDataURL('image/png'));
+                    return;
+                }
                 const stitchedRects = getStitchedPagePanelRects(W, H, comicOpts);
                 if (stitchedRects && stitchedRects.length) {
                     drawManhwaBubblesOnCanvas(ctx2d, stitchedRects, validQuotes);
@@ -9565,7 +9570,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
             const panel4Line = framesN === 4
                 ? `\n— PANEL4 (Frame 4 — the final accent of this piece of the post / the QUOTE4 moment, \`close-up, portrait, upper body\` or \`medium close-up\`): a vivid final emotion, reaction or action at the end of this passage (1–2 characters, no wide shot, no crowd).`
                 : '';
-            comicInstruction = `💬 MANHWA PAGE MODE: ${framesN} DIFFERENT FRAMES FROM A PIECE OF THE POST (STYLE «${cStyle.name}»):\nSplit the events of the target passage chronologically into ${framesN} COMPLETELY DIFFERENT consecutive frames (PANEL1..PANEL${framesN}):\n⚠️ MAIN RULES OF DIRECTING AND DETAIL CLOSE-UPS:\n0) 🚫 DON'T DRAW WHAT CHARACTERS ONLY TALK ABOUT: if the characters stand in an office/hallway or ride in a car and only MENTION in a line something that is not next to them now (e.g. «поехали ко мне за город, познакомлю со своими змеями и заварю пуэр» or «он застрял в министерстве»), it is STRICTLY FORBIDDEN to draw that snake, tea or ministry in the current scene until the characters physically get there in the narration of the passage! And when a person just yawns or stretches after the road — NEVER write crying tags (\`crying, tears\`) and don't change them into a white home T-shirt/pyjamas (\`white t-shirt, pajamas\`)!\n1) 🔍 DETAIL CLOSE-UPS BY CONTEXT (ONLY FOR DETAILS PHYSICALLY PRESENT IN THIS PASSAGE!):\n   A real manhwa page doesn't show people standing waist-up in every frame! Check the passage: if it has a vivid detail, an animal, an object or a gesture — give a WHOLE SEPARATE FRAME (usually PANEL2 or PANEL3) to a detailed close-up of it:\n   • ANIMAL / PET / CREATURE (a snake, cat, dog, bird at a friend's place, etc.): a separate frame showing EXACTLY THAT ANIMAL in close-up (\`no humans, animal focus, close-up, macro shot, snake / python / cat..., detailed scales/fur, terrarium / branch, depth of field\`) — WITHOUT \`1boy/1girl\`, WITHOUT human faces and WITHOUT height calibration!\n   • A MEANINGFUL OBJECT / FOOD / CLUE IN FOCUS (a cup, glass, letter, phone screen, jewellery, key, knife, dish): a separate object macro frame (\`no humans, object focus, close-up, macro shot, ...\` or with hands in the frame and no head: \`close-up, hand focus, object focus, head out of frame, cropped, ...\`).\n   • EROTICA / 18+ / NSFW SCENE: if the passage describes intimacy, make one frame a CLOSE SHOT OF THE SAME SCENE, not a separate body part: \`nsfw, explicit, 1boy, 1girl, hetero, close-up, from side, [exact Danbooru action tags: sex / vaginal / fellatio / fingering / breasts / nipples …], [both poses], sweat, blush, detailed skin\` + slots || CHAR1/CHAR2 of both characters with their looks. Both bodies must be visible and connected to each other in the frame (shoulders/torso/hips); faces may be partly visible. FORBIDDEN: \`head out of frame\`, \`cropped\`, \`intimate close-up\`, \`focus on …\`, \`no humans\` and frames where genitals/breasts are drawn without a body — that produces body horror.\n   • A TACTILE GESTURE / TOUCH (trembling fingers, intertwined hands, a grip on a wrist/collar): \`close-up, hand focus, head out of frame, cropped, depth of field\`; but for a close-up of the neck/collarbone/bruise/lips NEVER write \`head out of frame\` — write \`close-up, upper body, jawline, chin, collarbone, neck, depth of field\` so the head isn't cut off like a stump.\n2) NO CROWD IN ONE FRAME: it is STRICTLY FORBIDDEN to cram 4–7 people into one comic frame (do NOT write \`4boys, 2girls\`, \`six people\`)! In frames with people choose ONLY 1 or 2 characters (3 at most) who speak the QUOTE of this frame or interact at that very second!\n3) NO LITERAL METAPHORS: never translate «львиная грива волос» on a person as \`lion mane\` (write \`thick voluminous wild hair\`) and don't translate «позеленевший» as \`greenish-pale\` (write \`pale skin, unwell, sweatdrop\`).\n— PANEL1 (Frame 1 — the opening of the passage / the QUOTE1 moment, \`medium shot\` or \`cowboy shot\`): 1–2 characters of this moment, their looks, clothes, action and surroundings. If frame 1 has two characters, add at the end of the line: \`|| CHAR1: sex (1boy/1girl), looks, clothes and pose of the 1st || CHAR2: sex, looks, clothes and pose of the 2nd\`.\n— PANEL2 (Frame 2 — a DETAIL CLOSE-UP by context: an animal/snake, an important object, a tactile hand gesture, OR in an 18+ scene — a close shot of the two characters together as described above; if the passage has no such details — a change of angle and action of 1–2 characters \`dynamic angle, medium close-up\`).\n— PANEL3 (Frame 3 — ALWAYS give the background/location and lighting of the scene so there's no empty white background! A SOLO close-up of the face and emotion of the QUOTE3 speaker \`1girl, solo, close-up, portrait, upper body\` or \`1boy, solo, close-up, portrait, upper body\`, OR a detail close-up / intimate close shot if frame 2 was a medium shot of dialogue! In solo and detail frames it is FORBIDDEN to write \`wide shot\`, \`full body\`, \`2boys\`, \`4boys\`!).${panel4Line}
+            comicInstruction = `💬 MANHWA PAGE MODE: ${framesN} DIFFERENT FRAMES FROM A PIECE OF THE POST (STYLE «${cStyle.name}»):\nSplit the events of the target passage chronologically into ${framesN} COMPLETELY DIFFERENT consecutive frames (PANEL1..PANEL${framesN}):\n⚠️ MAIN RULES OF DIRECTING AND DETAIL CLOSE-UPS:\n0) 🚫 DON'T DRAW WHAT CHARACTERS ONLY TALK ABOUT: if the characters stand in an office/hallway or ride in a car and only MENTION in a line something that is not next to them now (e.g. «поехали ко мне за город, познакомлю со своими змеями и заварю пуэр» or «он застрял в министерстве»), it is STRICTLY FORBIDDEN to draw that snake, tea or ministry in the current scene until the characters physically get there in the narration of the passage! And when a person just yawns or stretches after the road — NEVER write crying tags (\`crying, tears\`) and don't change them into a white home T-shirt/pyjamas (\`white t-shirt, pajamas\`)!\n1) 🔍 DETAIL CLOSE-UPS BY CONTEXT (ONLY FOR DETAILS PHYSICALLY PRESENT IN THIS PASSAGE!):\n   A real manhwa page doesn't show people standing waist-up in every frame! Check the passage: if it has a vivid detail, an animal, an object or a gesture — give a WHOLE SEPARATE FRAME (usually PANEL2 or PANEL3) to a detailed close-up of it:\n   • ANIMAL / PET / CREATURE (a snake, cat, dog, bird at a friend's place, etc.): a separate frame showing EXACTLY THAT ANIMAL in close-up (\`no humans, animal focus, close-up, macro shot, snake / python / cat..., detailed scales/fur, terrarium / branch, depth of field\`) — WITHOUT \`1boy/1girl\`, WITHOUT human faces and WITHOUT height calibration!\n   • A MEANINGFUL OBJECT / FOOD / CLUE IN FOCUS (a cup, glass, letter, phone screen, jewellery, key, knife, dish): a separate object macro frame (\`no humans, object focus, close-up, macro shot, ...\` or with hands in the frame and no head: \`close-up, hand focus, object focus, head out of frame, cropped, ...\`).\n   • EROTICA / 18+ / NSFW SCENE: if the passage describes intimacy, make one frame a CLOSE SHOT OF THE SAME SCENE, not a separate body part: \`nsfw, explicit, 1boy, 1girl, hetero, close-up, from side, [exact Danbooru action tags: sex / vaginal / fellatio / fingering / breasts / nipples …], [both poses], sweat, blush, detailed skin\` + slots || CHAR1/CHAR2 of both characters with their looks. Both bodies must be visible and connected to each other in the frame (shoulders/torso/hips); faces may be partly visible. FORBIDDEN: \`head out of frame\`, \`cropped\`, \`intimate close-up\`, \`focus on …\`, \`no humans\` and frames where genitals/breasts are drawn without a body — that produces body horror.\n   • A TACTILE GESTURE / TOUCH (trembling fingers, intertwined hands, a grip on a wrist/collar): \`close-up, hand focus, head out of frame, cropped, depth of field\` + WHOSE hands they are: copy the owner's skin tone, the colour and material of their sleeves from their current clothes, nail polish and rings (e.g. \`pale skin, black sweater sleeve, black nail polish\`), write the exact number of hands (\`two hands\`) and let every hand enter from the frame edge with the wrist or forearm visible (\`forearm, sleeve\`): never add faces, other people or extra hands to this frame; but for a close-up of the neck/collarbone/bruise/lips NEVER write \`head out of frame\` — write \`close-up, upper body, jawline, chin, collarbone, neck, depth of field\` so the head isn't cut off like a stump.\n   • ANIMAL EARS / A TAIL / HAIR of a character in close-up: \`close-up, from side\` or \`from behind\` + that character's hair colour and hairstyle and the ear or tail colour, the ears grow from that same head; the face may be turned away, but never draw a different face or a second person.\n2) NO CROWD IN ONE FRAME: it is STRICTLY FORBIDDEN to cram 4–7 people into one comic frame (do NOT write \`4boys, 2girls\`, \`six people\`)! In frames with people choose ONLY 1 or 2 characters (3 at most) who speak the QUOTE of this frame or interact at that very second!\n3) NO LITERAL METAPHORS: never translate «львиная грива волос» on a person as \`lion mane\` (write \`thick voluminous wild hair\`) and don't translate «позеленевший» as \`greenish-pale\` (write \`pale skin, unwell, sweatdrop\`).\n4) EVERY PANEL: place + shot + who + what happens + 1–2 concrete details of the place (steam from the cup, rain on the window, a glowing phone screen) + 1–2 fitting effects (speed lines, sparkles, blush, sweatdrop, dramatic shadows).\n— PANEL1 (Frame 1 — the opening of the passage / the QUOTE1 moment, \`medium shot\` or \`cowboy shot\`): 1–2 characters of this moment, their looks, clothes, action and surroundings. If frame 1 has two characters, add at the end of the line: \`|| CHAR1: sex (1boy/1girl), looks, clothes and pose of the 1st || CHAR2: sex, looks, clothes and pose of the 2nd\`.\n— PANEL2 (Frame 2 — a DETAIL CLOSE-UP by context: an animal/snake, an important object, a tactile hand gesture, OR in an 18+ scene — a close shot of the two characters together as described above; if the passage has no such details — a change of angle and action of 1–2 characters \`dynamic angle, medium close-up\`).\n— PANEL3 (Frame 3 — ALWAYS give the background/location and lighting of the scene so there's no empty white background! A SOLO close-up of the face and emotion of the QUOTE3 speaker \`1girl, solo, close-up, portrait, upper body\` or \`1boy, solo, close-up, portrait, upper body\`, OR a detail close-up / intimate close shot if frame 2 was a medium shot of dialogue! In solo and detail frames it is FORBIDDEN to write \`wide shot\`, \`full body\`, \`2boys\`, \`4boys\`!).${panel4Line}
 ${wantLines ? `Also write out ${framesN} VERBATIM complete lines in the original language of the post from the target passage (strictly whole sentences, never cut off!) in the lines QUOTE1..QUOTE${framesN}.` : ''}${quoteSpeakerRule}${monoRule}`;
         } else {
             comicInstruction = `💬 COMIC / MANGA PAGE MODE («${cStyle.name}»):\nCompose the picture as a multi-panel comic page with 3–4 frames on one sheet (${isNaiSource ? `start the SCENE line with the layout tags: ${cStyle.naiTags}` : cStyle.promptEn}):\n— Describe the storyboard frame by frame in SCENE: a large dynamic frame of the characters' interaction, a frame with a hand gesture/detail and a large emotional close-up of eyes/face (or a funny chibi reaction in a corner inset if it suits the style).\n— For every visible character say what their left and right hand are doing (strictly 2 hands per person, no extra limbs!).\n${(!isNaiSource && wantLines) ? `— Include 2–3 white speech bubbles in the SCENE description with VERBATIM short phrases in Russian from the post text.` : `— Do NOT write Russian text inside the SCENE line itself (the system will neatly overlay the bubbles with Russian lines on the finished picture!).`}
@@ -10311,6 +10316,158 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         }
         if (h && !h.gender) h.gender = nnbSlotGender(cap);
     }
+    return out;
+}
+// Реестр героев страницы: внешность и одежда каждого. Общий для покадровой манхвы и для страницы одной картинкой
+async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
+    // У героя из CAST нет «Внешности (англ.)» → без неё двух героинь одного пола не различить. Составляем один раз
+    await nnbAutoFillCastAppearance(st, mesId, comicOpts, cast);
+    // Текст поста главнее памяти одежды: что сдали/сняли — убираем, другой цвет/материал — исправляем
+    const postFull = (() => { try { const ch = ctx().chat || []; let ti = Number.isInteger(mesId) ? mesId : ch.length - 1; while (ti >= 0 && (!ch[ti] || ch[ti].is_system)) ti--; return String(ch[ti]?.mes || ''); } catch (e) { return ''; } })() || String(comicOpts?.chunkText || '');
+    const sync = nnbSyncOutfitMemoryWithPost(st, postFull, nnbAllHeroNames(st));
+    if (sync.changed) { try { ctx().saveMetadata(); } catch (e) { /* ignore */ } }
+    sync.log.forEach(l => logImageDiag('👔 Одежда сверена с текстом поста', l));
+    const chapterLock = (comicOpts?.chapterOutfitLock && typeof comicOpts.chapterOutfitLock === 'object') ? comicOpts.chapterOutfitLock : {};
+    // замок главы мог собраться до сверки — для героев, чью одежду сверка поменяла, берём свежую память
+    const memNow = nnbHeroOutfitMemory(st);
+    const outfitMap = { ...memNow, ...chapterLock };
+    for (const k of Object.keys(chapterLock)) { const mk = Object.keys(memNow).find(x => x.toLowerCase() === k.toLowerCase()); if (mk && sync.changed) outfitMap[k] = memNow[mk]; }
+    const reg = nnbBuildPageCast(st, cast, firstPanelRaw || '', outfitMap, sync.cats);
+    // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
+    const clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
+    if (clothesChange) reg.forEach(h => { if (!nnbIsHeroineName(h.name)) h.outfit = ''; }); // наряд героини меняет только она сама в гардеробе
+    return { reg, clothesChange };
+}
+// Блоки «кто есть кто» для страницы одной картинкой: внешность и одежда каждого героя, номер его образца среди картинок
+function nnbPageCastBlocks(reg, who = [], lockClothes = true) {
+    const norm = x => String(x || '').toLowerCase().replace(/ё/g, 'е');
+    const same = (a, b) => { a = norm(a); b = norm(b); return !!a && !!b && (a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a)))); };
+    return (reg || []).filter(h => h && h.name && ((h.ident || []).length || h.outfit)).slice(0, 6).map(h => {
+        const refNo = (who || []).findIndex(w => same(w, h.name));
+        const removed = (Array.isArray(h.removed) ? h.removed : []).map(r => (typeof r === 'string' ? r : r?.sig) || '').filter(Boolean);
+        let outfit = '';
+        if (lockClothes && h.outfit) {
+            const toks = h.full ? String(h.outfit).split(/\s*,\s*/) : nnbOutfitTokens(h.outfit);
+            outfit = toks.filter(t => t && !removed.some(r => norm(t).includes(norm(r)))).join(', ');
+        }
+        const kind = h.gender === 'girl' ? 'a woman' : (h.gender === 'boy' ? 'a man' : 'a person');
+        return `${h.name}${refNo >= 0 ? ` (reference picture ${refNo + 1})` : ''}: ${kind}${h.canon ? ` (${h.canon})` : ''}${(h.ident || []).length ? `, ${h.ident.join(', ')}` : ''}${outfit ? `; wearing ${outfit}` : ''}${removed.length ? `; not wearing ${removed.join(', ')}` : ''}.`;
+    });
+}
+// Раскладки страницы одной картинкой. Кадр 1 — общий план (самый большой), дальше по порядку чтения.
+// rects — где примерно лежит каждый кадр (доли ширины и высоты): по ним ставятся реплики, если кадры не нашлись на картинке
+const NNB_PAGE_LAYOUTS = {
+    3: [
+        { id: 'top3', text: 'panel 1 is a big panel across the full width at the top, about 60% of the page height; panels 2 and 3 stand side by side below it', rects: [[0, 0, 1, 0.6], [0, 0.6, 0.5, 0.4], [0.5, 0.6, 0.5, 0.4]], chibi: 'overlapping the bottom right corner of panel 3' },
+        { id: 'tallLeft3', text: 'panel 1 is a tall panel on the left, about 60% of the page width and the full page height; on the right a column with panel 2 at the top and panel 3 at the bottom', rects: [[0, 0, 0.6, 1], [0.6, 0, 0.4, 0.5], [0.6, 0.5, 0.4, 0.5]], chibi: 'in the gutter at the bottom edge of panel 1' },
+        { id: 'slant3', text: 'panel 1 fills the top 55% of the page and has a slanted diagonal bottom border; panels 2 and 3 share the bottom part, split by a slanted border', rects: [[0, 0, 1, 0.55], [0, 0.55, 0.5, 0.45], [0.5, 0.55, 0.5, 0.45]], chibi: 'popping out of the slanted border between panels 2 and 3' },
+        { id: 'strip3', text: 'panel 1 is a big panel across the full width at the top, about half of the page; panel 2 is a thin wide strip across the full width in the middle, about 18% of the page height; panel 3 fills the bottom', rects: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.18], [0, 0.68, 1, 0.32]], chibi: 'tucked into the bottom right corner of panel 3' },
+    ],
+    4: [
+        { id: 'rows4', text: 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 1, 0.33], [0, 0.33, 0.5, 0.36], [0.5, 0.33, 0.5, 0.36], [0, 0.69, 1, 0.31]], chibi: 'in the gutter between the middle row and panel 4' },
+        { id: 'tallLeft4', text: 'in the top 70% of the page a tall panel 1 on the left (about 60% of the width) and a column on the right with panel 2 above panel 3; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 0.6, 0.7], [0.6, 0, 0.4, 0.35], [0.6, 0.35, 0.4, 0.35], [0, 0.7, 1, 0.3]], chibi: 'overlapping the top right corner of panel 4' },
+        { id: 'grid4', text: 'two rows of different widths: top row with a big panel 1 on the left (about 62% of the width) and a narrow panel 2 on the right; bottom row with a narrow panel 3 on the left and a big panel 4 on the right', rects: [[0, 0, 0.62, 0.55], [0.62, 0, 0.38, 0.55], [0, 0.55, 0.38, 0.45], [0.38, 0.55, 0.62, 0.45]], chibi: 'in the gutter between panels 3 and 4' },
+    ],
+};
+// Раскладка для страницы: не та же, что в прошлый раз в этом чате
+function nnbPickPageLayout(st, n) {
+    if (n < 3) return null;
+    const list = NNB_PAGE_LAYOUTS[n >= 4 ? 4 : 3];
+    const last = String(st?.lastPageLayout || '');
+    const pool = list.filter(l => l.id !== last);
+    const pick = pool[Math.floor(Math.random() * pool.length)] || list[0];
+    if (st) st.lastPageLayout = pick.id;
+    return pick;
+}
+// Находит кадры на готовой странице по промежуткам между ними (ровные белые или чёрные полосы). Прямоугольники в пикселях холста
+function nnbDetectPagePanels(ctx2d, W, H) {
+    try {
+        const sc = Math.min(1, 640 / Math.max(W, H));
+        const w = Math.max(1, Math.round(W * sc)), h = Math.max(1, Math.round(H * sc));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const c2 = cv.getContext('2d');
+        c2.drawImage(ctx2d.canvas, 0, 0, w, h);
+        const d = c2.getImageData(0, 0, w, h).data;
+        const lum = new Uint8Array(w * h);
+        for (let i = 0; i < w * h; i++) lum[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+        const isGap = (row, idx, a, b) => {
+            let wh = 0, bl = 0;
+            for (let k = a; k < b; k++) { const v = row ? lum[idx * w + k] : lum[k * w + idx]; if (v >= 232) wh++; else if (v <= 28) bl++; }
+            const n = Math.max(1, b - a);
+            return wh / n >= 0.97 || bl / n >= 0.97;
+        };
+        const leaves = [];
+        const cut = (x0, y0, x1, y1, depth) => {
+            // поля по краям куска (промежутки и рамка страницы) отрезаем сразу с обеих сторон
+            while (y0 < y1 && isGap(true, y0, x0, x1)) y0++;
+            while (y1 > y0 && isGap(true, y1 - 1, x0, x1)) y1--;
+            while (x0 < x1 && isGap(false, x0, y0, y1)) x0++;
+            while (x1 > x0 && isGap(false, x1 - 1, y0, y1)) x1--;
+            if (x1 - x0 < 4 || y1 - y0 < 4) return;
+            for (const rowsFirst of [true, false]) {
+                const len = rowsFirst ? y1 - y0 : x1 - x0;
+                const g = [];
+                for (let i = 0; i < len; i++) g.push(rowsFirst ? isGap(true, y0 + i, x0, x1) : isGap(false, x0 + i, y0, y1));
+                let a = 0, b = len;
+                while (a < b && g[a]) a++;
+                while (b > a && g[b - 1]) b--;
+                const minRun = Math.max(2, Math.round((rowsFirst ? h : w) * 0.006));
+                const minSeg = Math.round((rowsFirst ? h : w) * 0.08);
+                const segs = [];
+                let segStart = a, i = a;
+                while (i < b) {
+                    if (g[i]) {
+                        let j = i; while (j < b && g[j]) j++;
+                        if (j - i >= minRun && i - segStart >= minSeg) { segs.push([segStart, i]); segStart = j; }
+                        i = j;
+                    } else i++;
+                }
+                if (segs.length && b - segStart >= minSeg) {
+                    segs.push([segStart, b]);
+                    for (const [p, q] of segs) {
+                        if (depth >= 3) leaves.push(rowsFirst ? [x0, y0 + p, x1, y0 + q] : [x0 + p, y0, x0 + q, y1]);
+                        else if (rowsFirst) cut(x0, y0 + p, x1, y0 + q, depth + 1);
+                        else cut(x0 + p, y0, x0 + q, y1, depth + 1);
+                    }
+                    return;
+                }
+            }
+            leaves.push([x0, y0, x1, y1]);
+        };
+        cut(0, 0, w, h, 0);
+        return leaves.filter(r => (r[2] - r[0]) * (r[3] - r[1]) >= w * h * 0.03).slice(0, 8)
+            .map(r => ({ x: r[0] / sc, y: r[1] / sc, w: (r[2] - r[0]) / sc, h: (r[3] - r[1]) / sc }));
+    } catch (e) { return []; }
+}
+// Кадры раскладки → настоящие кадры на картинке (по наибольшему перекрытию); не нашёлся — берём место из раскладки
+function nnbPageLayoutRects(ctx2d, W, H, layoutRects) {
+    const tpl = layoutRects.map(r => ({ x: r[0] * W, y: r[1] * H, w: r[2] * W, h: r[3] * H }));
+    const found = nnbDetectPagePanels(ctx2d, W, H);
+    const iou = (a, b) => {
+        const ix = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+        const iy = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+        const inter = ix * iy;
+        return inter / (a.w * a.h + b.w * b.h - inter || 1);
+    };
+    // Кадров нашлось столько же, сколько в раскладке: берём их в порядке чтения (сверху вниз, слева направо),
+    // так реплики встают верно, даже если модель нарисовала другую раскладку
+    if (found.length === tpl.length) {
+        const tol = H * 0.05;
+        const ordered = [...found].sort((a, b) => (Math.abs(a.y - b.y) > tol ? a.y - b.y : a.x - b.x));
+        try { logImageDiag(`Реплики: на картинке найдено кадров ${found.length}, ставлю по порядку чтения`); } catch (e) { /* ignore */ }
+        return ordered;
+    }
+    const used = new Set();
+    let matched = 0;
+    const out = tpl.map(t => {
+        let best = -1, bestV = 0;
+        found.forEach((f, i) => { if (!used.has(i)) { const v = iou(t, f); if (v > bestV) { bestV = v; best = i; } } });
+        if (best >= 0 && bestV >= 0.25) { used.add(best); matched++; return found[best]; }
+        const m = Math.round(W * 0.02);
+        return { x: t.x + m, y: t.y + m, w: Math.max(40, t.w - m * 2), h: Math.max(40, t.h - m * 2) };
+    });
+    try { logImageDiag(`Реплики: кадров найдено на картинке ${found.length}, совпало с раскладкой ${matched} из ${tpl.length}`); } catch (e) { /* ignore */ }
     return out;
 }
 function nnbMatchHero(pageCast, text, gender, speakerHint = '') {
@@ -11370,7 +11527,8 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const handAntiMutantNeg = isHandDetail ? 'extra hands, multiple hands, 3 hands, 4 hands, extra arms, 3 arms, disembodied hands, mutated hands, malformed hands, bad hands, extra fingers, too many fingers, 6 fingers, 7 fingers, fused fingers, tangled fingers, extra digits, motion blur hands, text on cards, letters on cards' : '';
         const isNeckMacro = /\b(neck|collarbone|clavicle|throat|hickey|bruise|bite mark)\b/i.test(cleanDesc);
         const neckAntiDecapNeg = isNeckMacro ? 'headless, decapitated, severed head, severed neck, gore, guro, grotesque, meat, flesh cross-section, eye on neck, face on neck, disembodied, body horror' : '';
-        const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, handAntiMutantNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
+        const macroNoStrangersNeg = isHandDetail ? 'disembodied limb, floating hand, floating arm, severed hand, multiple girls, multiple boys, crowd, background people, extra person' : '';
+        const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, handAntiMutantNeg, macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
         return { ...(baseRefs || {}), images: [], charCaptions: [], extraNeg: mergedNeg, note: '' };
     }
     const hasGirls = /\b([1-6]girls?|female|woman|girl)\b/i.test(cleanDesc);
@@ -12155,22 +12313,40 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     const caps = (pr.charCaptions || []).filter(Boolean);
                     return `Panel ${i + 1}: ${pr.prompt || pp}${caps.length ? ` — characters: ${caps.join('; ')}` : ''}`;
                 });
-                // Чиби: стиль, строка SCENE или кадры просят чиби → переносим описание чиби в запрос страницы и говорим, где и какого размера
-                // её рисовать (SCENE в запрос страницы не входит, и без этого чиби выходила крошечной и обрезанной краем)
+                // Реестр героев (внешность и одежда из памяти чата, сверенная с текстом поста), как у покадровой манхвы
+                let pageCastOne = [];
+                let pageClothesChangeOne = false;
+                try {
+                    const pc = await nnbPreparePageCast(st, mesId, comicOpts, cast, framesToDraw[0] || '');
+                    pageCastOne = pc.reg || [];
+                    pageClothesChangeOne = !!pc.clothesChange;
+                } catch (e) { /* ignore */ }
                 const chibiSrc = [desc || '', ...framesToDraw].join(' . ');
-                const wantChibiInset = cStyle?.id !== 'chibi' && /\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`);
+                const explicitPage = nnbIsNsfwActPrompt(chibiSrc) || /\b(nude|naked|completely nude|topless|undressing)\b/i.test(chibiSrc);
+                const castBlocks = nnbPageCastBlocks(pageCastOne, who, !pageClothesChangeOne && !explicitPage);
+                if (castBlocks.length) logImageDiag(`🧬 Страница одной картинкой: внешность и одежда ${castBlocks.length} героев`, castBlocks.join(' '));
+                const layout = nnbPickPageLayout(st, framesToDraw.length);
+                const gutters = Math.random() < 0.5 ? 'white gutters and thin black borders' : 'black gutters';
+                // Чиби: стиль, строка SCENE или кадры просят чиби → описание чиби из SCENE (в запрос страницы она не входит), место и размер.
+                // На откровенной странице чиби нет
+                const wantChibiInset = !explicitPage && cStyle?.id !== 'chibi' && /\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`);
                 const chibiHint = wantChibiInset ? ((chibiSrc.match(/[^.;\n\[\]]*\bchibi\b[^.;\n\[\]]*/i) || [''])[0].trim().slice(0, 300)) : '';
                 const chibiLine = wantChibiInset
-                    ? `Add exactly one chibi figure${chibiHint ? ` (${chibiHint})` : ''}: a cute super-deformed chibi version of one character from this scene (big head, tiny body, the same hair, colors and outfit), with an exaggerated emotional reaction to the moment. It sits in the gutter between panels or tucked into a page corner, outside the panel frames, about one quarter of the page width, fully inside the page with a clear margin from every edge, never cut off by the page border. No text or speech bubble near it. Everything else on the page keeps the normal style.`
+                    ? `Add one small chibi inset ${layout?.chibi || 'in the gutter between panels or tucked into a page corner'}${chibiHint ? ` (${chibiHint})` : ''}: 1-2 cute super-deformed chibis of characters from this scene, each keeping the hair color, hairstyle, eye color and outfit colors of its character (big head, tiny body, big shiny eyes, clean lineart), acting out what that character feels right now in an exaggerated cute way; in a sad or tense moment a soft matching feeling (teary, worried, hugging knees), never a joke that breaks the mood. The inset is about one quarter of the page width, sits fully inside the page with a clear margin from every edge and is never cut off by the page border. No text near it. Everything else on the page keeps the normal style.`
                     : '';
+                const layoutText = layout
+                    ? layout.text
+                    : 'panels follow each other in reading order, the first one is the biggest';
                 const pagePrompt = cleanForCommand([
                     cStyle?.promptEn || '',
-                    `One single vertical page image divided into ${framesToDraw.length} panels with black borders and gutters. Layout in rows, read top to bottom: ${framesToDraw.length >= 4 ? 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom' : 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the bottom row'}. Never thin vertical strips. Every panel is a different moment of one continuous scene with a different camera angle; the same characters keep the same faces, hair and clothes in every panel.`,
+                    `One single vertical page image divided into ${framesToDraw.length} panels of different sizes with ${gutters}. Layout, in reading order: ${layoutText}. Never thin equal strips. Every panel is a different moment of one continuous scene with a different camera angle; the same characters keep the same faces, hair and clothes in every panel. Each panel shows 1-2 concrete details of the place and fitting effects (speed lines, sparkles, blush, sweat drops, dramatic shadows).`,
+                    castBlocks.length ? `Characters on this page (keep each one exactly the same in every panel; never swap faces, hair or clothes between them; nobody else appears unless a panel names them): ${castBlocks.join(' ')}` : '',
+                    'Close-up panels of hands, ears, eyes, lips, a tail or other body parts show only the parts of the character named for that moment: their skin tone, sleeves, nails and jewellery match that character; every hand or arm is attached and enters from the panel edge with the wrist or sleeve visible; exactly as many hands as the action needs; no other people, faces or bodies in that panel. An ear or tail close-up shows that same character from the side or from behind, with the same hair color.',
                     ...panelLines,
                     chibiLine,
                     wantBubblesOne ? 'No speech bubbles, no captions, no letters or text anywhere — leave a little empty space near the speaking character in each panel.' : 'No speech bubbles, no captions, no letters or text anywhere.',
                 ].filter(Boolean).join('\n'));
-                logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, образцов лиц: ${refs?.images?.length || 0}`, pagePrompt);
+                logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, раскладка ${layout?.id || 'обычная'}, образцов: ${refs?.images?.length || 0}`, pagePrompt);
                 say('🎨 Рисую страницу манхвы одной картинкой…');
                 const rawPage = await withSharedKeyRetry(async () => {
                     const out = await withTimeout(drawPicture(pagePrompt, refs, 'portrait'), NNB_IMG_TIMEOUT + 60000, 'страница манхвы');
@@ -12180,7 +12356,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 url = rawPage;
                 cleanUnletteredUrl = rawPage;
                 if (wantBubblesOne && rawPage) {
-                    const lettered = await overlayComicBubblesOnDataUrl(rawPage, verifiedQuotes, activeComicOpts);
+                    const lettered = await overlayComicBubblesOnDataUrl(rawPage, verifiedQuotes, layout ? { ...activeComicOpts, pageLayoutRects: layout.rects } : activeComicOpts);
                     if (lettered && lettered !== rawPage) url = await storeImage(lettered);
                 }
             } else {
@@ -12194,22 +12370,9 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 let rawFrameDesc = cleanSingleComicPanelPrompt(parsedPanel.prompt || framesToDraw[fIdx], fIdx, framesToDraw[0] || desc);
                 try {
                     if (!pageCastReg) {
-                        // У героя из CAST нет «Внешности (англ.)» → без неё двух героинь одного пола не различить. Составляем один раз
-                        await nnbAutoFillCastAppearance(st, mesId, comicOpts, cast);
-                        // Текст поста главнее памяти одежды: что сдали/сняли — убираем, другой цвет/материал — исправляем
-                        const postFull = (() => { try { const ch = ctx().chat || []; let ti = Number.isInteger(mesId) ? mesId : ch.length - 1; while (ti >= 0 && (!ch[ti] || ch[ti].is_system)) ti--; return String(ch[ti]?.mes || ''); } catch (e) { return ''; } })() || String(comicOpts?.chunkText || '');
-                        const sync = nnbSyncOutfitMemoryWithPost(st, postFull, nnbAllHeroNames(st));
-                        if (sync.changed) { try { ctx().saveMetadata(); } catch (e) { /* ignore */ } }
-                        sync.log.forEach(l => logImageDiag('👔 Одежда сверена с текстом поста', l));
-                        const chapterLock = (comicOpts?.chapterOutfitLock && typeof comicOpts.chapterOutfitLock === 'object') ? comicOpts.chapterOutfitLock : {};
-                        // замок главы мог собраться до сверки — для героев, чью одежду сверка поменяла, берём свежую память
-                        const memNow = nnbHeroOutfitMemory(st);
-                        const outfitMap = { ...memNow, ...chapterLock };
-                        for (const k of Object.keys(chapterLock)) { const mk = Object.keys(memNow).find(x => x.toLowerCase() === k.toLowerCase()); if (mk && sync.changed) outfitMap[k] = memNow[mk]; }
-                        pageCastReg = nnbBuildPageCast(st, cast, framesToDraw[0] || '', outfitMap, sync.cats);
-                        // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
-                        pageClothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
-                        if (pageClothesChange) pageCastReg.forEach(h => { if (!nnbIsHeroineName(h.name)) h.outfit = ''; }); // наряд героини меняет только она сама в гардеробе
+                        const pc = await nnbPreparePageCast(st, mesId, comicOpts, cast, framesToDraw[0] || '');
+                        pageCastReg = pc.reg;
+                        pageClothesChange = pc.clothesChange;
                     }
                     const panelSpeakers = (Array.isArray(rawLlmQuotes) ? rawLlmQuotes : [])
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
