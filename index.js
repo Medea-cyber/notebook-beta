@@ -6545,6 +6545,8 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     let width = 832, height = 1216;
     if (orient === 'landscape') { width = 1216; height = 832; }
     else if (orient === 'square') { width = 1024; height = 1024; }
+    else if (orient === 'wide') { width = 1536; height = 640; } // полоса страницы манхвы (983 040 пикселей, не дороже обычного кадра)
+    else if (orient === 'tall') { width = 640; height = 1536; } // высокая ячейка: герой в рост
 
     const isStrictMonochrome = /\bmonochrome\b/i.test(cleanPrompt) && !/\bspot\s+color\b/i.test(cleanPrompt);
     const effectivePrefix = isStrictMonochrome ? enforceMonochromeMangaPrompt(prefix, false) : prefix;
@@ -9323,7 +9325,7 @@ async function overlayComicBubblesOnDataUrl(imageUrl, quotes, comicOpts = null) 
 }
 
 // Склейка 3–4 отдельных кадров NovelAI в настоящую страницу манги/комикса или вертикальную ленту вебтуна на Canvas
-async function stitchComicFramesOnCanvas(frameUrls, quotes = [], styleId = 'comicbright', withBubbles = true, returnBothObject = false) {
+async function stitchComicFramesOnCanvas(frameUrls, quotes = [], styleId = 'comicbright', withBubbles = true, returnBothObject = false, layoutRects = null) {
     if (!Array.isArray(frameUrls) || !frameUrls.length || typeof document === 'undefined') return frameUrls?.[0] || '';
     const loadedImgs = [];
     for (const u of frameUrls) {
@@ -9350,7 +9352,8 @@ async function stitchComicFramesOnCanvas(frameUrls, quotes = [], styleId = 'comi
         const sw = w / scale;
         const sh = h / scale;
         const sx = Math.max(0, (iw - sw) / 2);
-        const sy = Math.max(0, (ih - sh) * 0.05);
+        // Узкую полосу (глаза, деталь) режем по центру, обычный кадр — у верхней рамки, чтобы не срезать макушки
+        const sy = Math.max(0, (ih - sh) * (w / h >= 2 ? 0.45 : 0.05));
         ctx2d.save();
         ctx2d.beginPath();
         ctx2d.rect(x, y, w, h);
@@ -9392,7 +9395,13 @@ async function stitchComicFramesOnCanvas(frameUrls, quotes = [], styleId = 'comi
         const innerW = W - pad * 2;
         const innerH = H - pad * 2;
 
-        if (n === 1) {
+        if (Array.isArray(layoutRects) && layoutRects.length === n && n >= 3) {
+            // Раскладка страницы (высокий кадр в рост, полосы глаз и т. п.)
+            for (const [i, r] of nnbStitchRectsPx(layoutRects, n).entries()) {
+                drawCover(loadedImgs[i], r.x, r.y, r.w, r.h);
+                panelRects.push(r);
+            }
+        } else if (n === 1) {
             drawCover(loadedImgs[0], pad, pad, innerW, innerH);
             panelRects.push({ x: pad, y: pad, w: innerW, h: innerH });
         } else if (n === 2) {
@@ -9656,6 +9665,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
                 : '';
             comicInstruction = `💬 MANHWA PAGE MODE: ${framesN} DIFFERENT FRAMES FROM A PIECE OF THE POST (STYLE «${cStyle.name}»):\nSplit the events of the target passage chronologically into ${framesN} COMPLETELY DIFFERENT consecutive frames (PANEL1..PANEL${framesN}):\n⚠️ MAIN RULES OF DIRECTING AND DETAIL CLOSE-UPS:\n0) 🚫 DON'T DRAW WHAT CHARACTERS ONLY TALK ABOUT: if the characters stand in an office/hallway or ride in a car and only MENTION in a line something that is not next to them now (e.g. «поехали ко мне за город, познакомлю со своими змеями и заварю пуэр» or «он застрял в министерстве»), it is STRICTLY FORBIDDEN to draw that snake, tea or ministry in the current scene until the characters physically get there in the narration of the passage! And when a person just yawns or stretches after the road — NEVER write crying tags (\`crying, tears\`) and don't change them into a white home T-shirt/pyjamas (\`white t-shirt, pajamas\`)!\n1) 🔍 DETAIL CLOSE-UPS BY CONTEXT (ONLY FOR DETAILS PHYSICALLY PRESENT IN THIS PASSAGE!):\n   A real manhwa page doesn't show people standing waist-up in every frame! Check the passage: if it has a vivid detail, an animal, an object or a gesture — give a WHOLE SEPARATE FRAME (usually PANEL2 or PANEL3) to a detailed close-up of it:\n   • ANIMAL / PET / CREATURE (a snake, cat, dog, bird at a friend's place, etc.): a separate frame showing EXACTLY THAT ANIMAL in close-up (\`no humans, animal focus, close-up, macro shot, snake / python / cat..., detailed scales/fur, terrarium / branch, depth of field\`) — WITHOUT \`1boy/1girl\`, WITHOUT human faces and WITHOUT height calibration!\n   • A MEANINGFUL OBJECT / FOOD / CLUE IN FOCUS (a cup, glass, letter, phone screen, jewellery, key, knife, dish): a separate object macro frame (\`no humans, object focus, close-up, macro shot, ...\` or with hands in the frame and no head: \`close-up, hand focus, object focus, head out of frame, cropped, ...\`).\n   • EROTICA / 18+ / NSFW SCENE: if the passage describes intimacy, make one frame a CLOSE SHOT OF THE SAME SCENE, not a separate body part: \`nsfw, explicit, 1boy, 1girl, hetero, close-up, from side, [exact Danbooru action tags: sex / vaginal / fellatio / fingering / breasts / nipples …], [both poses], sweat, blush, detailed skin\` + slots || CHAR1/CHAR2 of both characters with their looks. Both bodies must be visible and connected to each other in the frame (shoulders/torso/hips); faces may be partly visible. FORBIDDEN: \`head out of frame\`, \`cropped\`, \`intimate close-up\`, \`focus on …\`, \`no humans\` and frames where genitals/breasts are drawn without a body — that produces body horror.\n   • A TACTILE GESTURE / TOUCH (trembling fingers, intertwined hands, a grip on a wrist/collar): \`close-up, hand focus, head out of frame, cropped, depth of field\` + WHOSE hands they are: copy the owner's skin tone, the colour and material of their sleeves from their current clothes, nail polish and rings (e.g. \`pale skin, black sweater sleeve, black nail polish\`), write the exact number of hands (\`two hands\`) and let every hand enter from the frame edge with the wrist or forearm visible (\`forearm, sleeve\`): never add faces, other people or extra hands to this frame; but for a close-up of the neck/collarbone/bruise/lips NEVER write \`head out of frame\` — write \`close-up, upper body, jawline, chin, collarbone, neck, depth of field\` so the head isn't cut off like a stump.\n   • ANIMAL EARS / A TAIL / HAIR of a character in close-up: \`close-up, from side\` or \`from behind\` + that character's hair colour and hairstyle and the ear or tail colour, the ears grow from that same head; the face may be turned away, but never draw a different face or a second person.\n2) NO CROWD IN ONE FRAME: it is STRICTLY FORBIDDEN to cram 4–7 people into one comic frame (do NOT write \`4boys, 2girls\`, \`six people\`)! In frames with people choose ONLY 1 or 2 characters (3 at most) who speak the QUOTE of this frame or interact at that very second!\n3) NO LITERAL METAPHORS: never translate «львиная грива волос» on a person as \`lion mane\` (write \`thick voluminous wild hair\`) and don't translate «позеленевший» as \`greenish-pale\` (write \`pale skin, unwell, sweatdrop\`).\n4) EVERY PANEL: place + shot + who + what happens + 1–2 concrete details of the place (steam from the cup, rain on the window, a glowing phone screen) + 1–2 fitting effects (speed lines, sparkles, blush, sweatdrop, dramatic shadows).\n— PANEL1 (Frame 1 — the opening of the passage / the QUOTE1 moment, \`medium shot\` or \`cowboy shot\`): 1–2 characters of this moment, their looks, clothes, action and surroundings. If frame 1 has two characters, add at the end of the line: \`|| CHAR1: sex (1boy/1girl), looks, clothes and pose of the 1st || CHAR2: sex, looks, clothes and pose of the 2nd\`.\n— PANEL2 (Frame 2 — a DETAIL CLOSE-UP by context: an animal/snake, an important object, a tactile hand gesture, OR in an 18+ scene — a close shot of the two characters together as described above; if the passage has no such details — a change of angle and action of 1–2 characters \`dynamic angle, medium close-up\`).\n— PANEL3 (Frame 3 — ALWAYS give the background/location and lighting of the scene so there's no empty white background! A SOLO close-up of the face and emotion of the QUOTE3 speaker \`1girl, solo, close-up, portrait, upper body\` or \`1boy, solo, close-up, portrait, upper body\`, OR a detail close-up / intimate close shot if frame 2 was a medium shot of dialogue! In solo and detail frames it is FORBIDDEN to write \`wide shot\`, \`full body\`, \`2boys\`, \`4boys\`!).${panel4Line}
 ${wantLines ? `Also write out ${framesN} VERBATIM complete lines in the original language of the post from the target passage (strictly whole sentences, never cut off!) in the lines QUOTE1..QUOTE${framesN}.` : ''}${quoteSpeakerRule}${monoRule}`;
+            comicInstruction += nnbLayoutPanelNotes(nnbFindPageLayout(comicOpts.pageLayoutId, framesN), framesN);
         } else {
             comicInstruction = `💬 COMIC / MANGA PAGE MODE («${cStyle.name}»):\nCompose the picture as a multi-panel comic page with 3–4 frames on one sheet (${isNaiSource ? `start the SCENE line with the layout tags: ${cStyle.naiTags}` : cStyle.promptEn}):\n— Describe the storyboard frame by frame in SCENE: a large dynamic frame of the characters' interaction, a frame with a hand gesture/detail and a large emotional close-up of eyes/face (or a funny chibi reaction in a corner inset if it suits the style).\n— For every visible character say what their left and right hand are doing (strictly 2 hands per person, no extra limbs!).\n${(!isNaiSource && wantLines) ? `— Include 2–3 white speech bubbles in the SCENE description with VERBATIM short phrases in Russian from the post text.` : `— Do NOT write Russian text inside the SCENE line itself (the system will neatly overlay the bubbles with Russian lines on the finished picture!).`}
 ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM lines from the post text in the format:\nQUOTE1: Speaker's name | the full complete line from the post up to the full stop (never cut off mid-word!)\nQUOTE2: Speaker's name from CAST | the full complete line from the post up to the full stop` : ''}${quoteSpeakerRule}${monoRule}`;
@@ -10077,9 +10087,10 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
         });
         chibiCol.append(chibiSel);
         oneImgOpts.append(layoutCol, chibiCol);
-        oneImgOpts.append('<div style="grid-column:1/-1; opacity:0.7; font-size:0.92em;">Раскладка на 3 кадра работает, когда в странице 3 кадра, на 4 кадра: когда 4; иначе берётся «Авто». На откровенных страницах чиби нет никогда.</div>');
-        oneImgOpts.toggle(!!settings().comicOneImage);
-        oneImgRow.find('input').on('change', function () { oneImgOpts.toggle($(this).prop('checked')); });
+        oneImgOpts.append('<div style="grid-column:1/-1; opacity:0.7; font-size:0.92em;">Раскладка на 3 кадра работает, когда в странице 3 кадра, на 4 кадра: когда 4; иначе берётся «Авто». Для NovelAI раскладка тоже работает: каждый кадр рисуется под форму своей ячейки. Чиби только для страницы одной картинкой (не NovelAI), на откровенных страницах чиби нет.</div>');
+        // Раскладка нужна всегда (и для склейки кадров NovelAI), чиби — только для страницы одной картинкой
+        chibiCol.toggle(!!settings().comicOneImage);
+        oneImgRow.find('input').on('change', function () { chibiCol.toggle($(this).prop('checked')); });
         comicBox.append(oneImgOpts);
 
         const chunkRow = $('<div style="margin-bottom:8px; font-size:0.84em;"></div>');
@@ -10476,14 +10487,14 @@ const NNB_PAGE_LAYOUTS = {
         { id: 'tallLeft3', text: 'panel 1 is a tall panel on the left, about 60% of the page width and the full page height; on the right a column with panel 2 at the top and panel 3 at the bottom', rects: [[0, 0, 0.6, 1], [0.6, 0, 0.4, 0.5], [0.6, 0.5, 0.4, 0.5]], chibi: 'in the gutter at the bottom edge of panel 1' },
         { id: 'slant3', text: 'panel 1 fills the top 55% of the page and has a slanted diagonal bottom border; panels 2 and 3 share the bottom part, split by a slanted border', rects: [[0, 0, 1, 0.55], [0, 0.55, 0.5, 0.45], [0.5, 0.55, 0.5, 0.45]], chibi: 'popping out of the slanted border between panels 2 and 3' },
         { id: 'strip3', text: 'panel 1 is a big panel across the full width at the top, about half of the page; panel 2 is a thin wide strip across the full width in the middle, about 18% of the page height; panel 3 fills the bottom', rects: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.18], [0, 0.68, 1, 0.32]], chibi: 'tucked into the bottom right corner of panel 3' },
-        { id: 'tallStrip3', text: 'panel 1 is a tall panel on the left, about 40% of the page width and the full page height, showing the full figure; on the right panel 2 is a thin wide strip at the top, about 25% of the page height, an extreme close-up of the detail; panel 3 fills the rest of the right side below it', rects: [[0, 0, 0.4, 1], [0.4, 0, 0.6, 0.25], [0.4, 0.25, 0.6, 0.75]], chibi: 'tucked into the bottom right corner of panel 3' },
+        { id: 'tallStrip3', text: 'panel 1 is a tall panel on the left, about 40% of the page width and the full page height, showing the full figure; on the right panel 2 is a thin wide strip at the top, about 17% of the page height, an extreme close-up of the detail; panel 3 fills the rest of the right side below it', rects: [[0, 0, 0.4, 1], [0.4, 0, 0.6, 0.17], [0.4, 0.17, 0.6, 0.83]], chibi: 'tucked into the bottom right corner of panel 3' },
         { id: 'eyesBottom3', text: 'panel 1 is a big panel across the full width at the top, about 55% of the page height; below it, panel 2 is a wide panel on the left, about 60% of the width, and panel 3 is a narrow tall panel on the right, cropped to a close-up of the face', rects: [[0, 0, 1, 0.55], [0, 0.55, 0.6, 0.45], [0.6, 0.55, 0.4, 0.45]], chibi: 'overlapping the top left corner of panel 3' },
     ],
     4: [
         { id: 'rows4', text: 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 1, 0.33], [0, 0.33, 0.5, 0.36], [0.5, 0.33, 0.5, 0.36], [0, 0.69, 1, 0.31]], chibi: 'in the gutter between the middle row and panel 4' },
         { id: 'tallLeft4', text: 'in the top 70% of the page a tall panel 1 on the left (about 60% of the width) and a column on the right with panel 2 above panel 3; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 0.6, 0.7], [0.6, 0, 0.4, 0.35], [0.6, 0.35, 0.4, 0.35], [0, 0.7, 1, 0.3]], chibi: 'overlapping the top right corner of panel 4' },
         { id: 'grid4', text: 'two rows of different widths: top row with a big panel 1 on the left (about 62% of the width) and a narrow panel 2 on the right; bottom row with a narrow panel 3 on the left and a big panel 4 on the right', rects: [[0, 0, 0.62, 0.55], [0.62, 0, 0.38, 0.55], [0, 0.55, 0.38, 0.45], [0.38, 0.55, 0.62, 0.45]], chibi: 'in the gutter between panels 3 and 4' },
-        { id: 'tallEyes4', text: 'panel 1 is a tall panel on the left, about 38% of the page width and the full page height, showing the full figure; the right column holds, from top to bottom: panel 2 (about 30% of the height), panel 3 (about 45% of the height) and panel 4 as a thin wide strip at the bottom (about 25% of the height), cropped to an extreme close-up of the eyes', rects: [[0, 0, 0.38, 1], [0.38, 0, 0.62, 0.3], [0.38, 0.3, 0.62, 0.45], [0.38, 0.75, 0.62, 0.25]], chibi: 'in the gutter between panel 1 and panel 3' },
+        { id: 'tallEyes4', text: 'panel 1 is a tall panel on the left, about 38% of the page width and the full page height, showing the full figure; the right column holds, from top to bottom: panel 2 (about 33% of the height), panel 3 (about 51% of the height) and panel 4 as a thin wide strip at the bottom (about 16% of the height), cropped to an extreme close-up of the eyes', rects: [[0, 0, 0.38, 1], [0.38, 0, 0.62, 0.33], [0.38, 0.33, 0.62, 0.51], [0.38, 0.84, 0.62, 0.16]], chibi: 'in the gutter between panel 1 and panel 3' },
         { id: 'stripTop4', text: 'panel 1 is a wide panel across the full width at the top, about 45% of the page height; panel 2 is a thin wide strip across the full width below it, about 17% of the page height, an extreme close-up of the detail; panels 3 and 4 stand side by side at the bottom', rects: [[0, 0, 1, 0.45], [0, 0.45, 1, 0.17], [0, 0.62, 0.5, 0.38], [0.5, 0.62, 0.5, 0.38]], chibi: 'popping out of the border between panels 3 and 4' },
     ],
 };
@@ -10502,17 +10513,62 @@ const NNB_PAGE_LAYOUT_NAMES = [
     ['stripTop4', '4 кадра: широкий, полоса-деталь, два снизу'],
 ];
 // Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
-function nnbPickPageLayout(st, n) {
+function nnbPickPageLayout(st, n, forStitch = false) {
     if (n < 3) return null;
     const list = NNB_PAGE_LAYOUTS[n >= 4 ? 4 : 3];
     const wanted = String(settings().comicLayout || 'auto');
     const fixed = wanted !== 'auto' ? list.find(l => l.id === wanted) : null;
     if (fixed) { if (st) st.lastPageLayout = fixed.id; return fixed; }
     const last = String(st?.lastPageLayout || '');
-    const pool = list.filter(l => l.id !== last);
+    // Склейка из отдельных кадров (NovelAI) не умеет косые границы
+    const pool = list.filter(l => l.id !== last && !(forStitch && l.id === 'slant3'));
     const pick = pool[Math.floor(Math.random() * pool.length)] || list[0];
     if (st) st.lastPageLayout = pick.id;
     return pick;
+}
+function nnbFindPageLayout(id, n) {
+    return (NNB_PAGE_LAYOUTS[n >= 4 ? 4 : 3] || []).find(l => l.id === id && l.rects.length === n) || null;
+}
+// Склеенная страница (кадры NovelAI по отдельности): размер холста и ячейки раскладки в пикселях
+function nnbStitchPageGeom(n) {
+    const W = 1200, H = n >= 4 ? 1900 : 1680, pad = 26, gap = 20;
+    return { W, H, pad, gap, innerW: W - pad * 2, innerH: H - pad * 2 };
+}
+function nnbStitchRectsPx(layoutRects, n) {
+    const g = nnbStitchPageGeom(n);
+    return layoutRects.map(([x, y, w, h]) => ({
+        x: Math.round(g.pad + x * (g.innerW + g.gap)),
+        y: Math.round(g.pad + y * (g.innerH + g.gap)),
+        w: Math.round(w * (g.innerW + g.gap) - g.gap),
+        h: Math.round(h * (g.innerH + g.gap) - g.gap),
+    }));
+}
+// Форма ячейки: полоса (крупный план глаз/детали), высокая (герой в рост), широкая (общий план) или обычная
+function nnbPanelShape(rect) {
+    const a = rect.w / Math.max(1, rect.h);
+    return a >= 2.4 ? 'strip' : (a <= 0.55 ? 'tall' : (a >= 1.3 ? 'wide' : 'normal'));
+}
+// Размер кадра под ячейку. NovelAI: свои размеры для полос и высоких ячеек (до 1 048 576 пикселей, как обычный кадр)
+function nnbFrameOrientForRect(rect, isNai) {
+    const a = rect.w / Math.max(1, rect.h);
+    if (isNai && a >= 2.0) return 'wide';
+    if (isNai && a <= 0.5) return 'tall';
+    if (a >= 1.2) return 'landscape';
+    if (a > 0.85) return 'square';
+    return 'portrait';
+}
+// Подсказка текстовой модели: какой кадр в какую ячейку попадёт
+function nnbLayoutPanelNotes(layout, n) {
+    if (!layout || layout.rects.length !== n) return '';
+    const px = nnbStitchRectsPx(layout.rects, n);
+    const notes = px.map((r, i) => {
+        const sh = nnbPanelShape(r);
+        if (sh === 'strip') return `PANEL${i + 1} goes into a thin wide strip: make it an extreme close-up of ONE detail only (eyes, lips, hands, an object), no full figures, no second person`;
+        if (sh === 'tall') return `PANEL${i + 1} goes into a tall narrow panel: ONE character, full body from head to toe, standing or sitting`;
+        if (sh === 'wide') return `PANEL${i + 1} goes into a wide panel: a wide shot with the place and the characters`;
+        return '';
+    }).filter(Boolean);
+    return notes.length ? `\n📐 PAGE LAYOUT (frames keep their order): ${notes.join('; ')}.` : '';
 }
 // Находит кадры на готовой странице по промежуткам между ними (ровные белые или чёрные полосы). Прямоугольники в пикселях холста
 function nnbDetectPagePanels(ctx2d, W, H) {
@@ -11967,6 +12023,11 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             await nnbAutoFillCastAppearance(st, mesId, comicOpts);
             // внешность героини — та же, что в примерочной, и свежая (если Персону поправили)
             if (!nnbCamIsPov(camMode)) { try { await ensureHeroineAppearanceEnForNai(st, st.wardrobe?.active); } catch (e) { /* ignore */ } }
+            if (isComicMode && comicOpts.stripMode && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) {
+                const nPre = Number(comicOpts.framesPerPage) === 4 ? 4 : 3;
+                const isStitchPre = settings().imageSource === 'novelai' || !settings().comicOneImage;
+                comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre)?.id || '';
+            }
             const basePromptReq = scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
             let raw = '';
             let lastWasEmpty = false;
@@ -12348,6 +12409,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
         while (targetMesIdx >= 0 && (!ctx().chat[targetMesIdx] || ctx().chat[targetMesIdx].is_system)) targetMesIdx--;
 
         const activeComicOpts = comicOpts || reuseMeta?.comicOpts || null;
+        let stitchedLayoutRectsForMeta = null;
         let verifiedQuotes = Array.isArray(reuseMeta?.comicQuotes) ? reuseMeta.comicQuotes : [];
         if (activeComicOpts?.enabled) {
             const cStyle = getComicStyleById(activeComicOpts.styleId);
@@ -12460,7 +12522,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const explicitPage = nnbIsNsfwActPrompt(chibiSrc) || /\b(nude|naked|completely nude|topless|undressing)\b/i.test(chibiSrc);
                 const castBlocks = nnbPageCastBlocks(pageCastOne, who, !pageClothesChangeOne && !explicitPage);
                 if (castBlocks.length) logImageDiag(`🧬 Страница одной картинкой: внешность и одежда ${castBlocks.length} героев`, castBlocks.join(' '));
-                const layout = nnbPickPageLayout(st, framesToDraw.length);
+                const layout = nnbFindPageLayout(activeComicOpts.pageLayoutId, framesToDraw.length) || nnbPickPageLayout(st, framesToDraw.length);
                 const gutters = Math.random() < 0.5 ? 'white gutters and thin black borders' : 'black gutters';
                 // Чиби: стиль, строка SCENE или кадры просят чиби → описание чиби из SCENE (в запрос страницы она не входит), место и размер.
                 // На откровенной странице чиби нет
@@ -12562,7 +12624,9 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const validatedFramePrompt = isNai ? validateComicFrameBeforeNai(framePrompt, frameRefs, fIdx) : framePrompt;
                 // Для 3 кадров: 1-й landscape + 2-й и 3-й portrait; для 4 кадров (манхва 1+2+1): 1-й и 4-й landscape, 2-й и 3-й portrait
                 const isWideRowFrame = (framesToDraw.length === 3 && fIdx === 0) || (framesToDraw.length === 4 && (fIdx === 0 || fIdx === 3));
-                const frameOrient = isWebtoonStrip ? 'square' : (isWideRowFrame ? 'landscape' : 'portrait');
+                const stitchLayout = isWebtoonStrip ? null : nnbFindPageLayout(activeComicOpts.pageLayoutId, framesToDraw.length);
+                const frameOrient = isWebtoonStrip ? 'square'
+                    : (stitchLayout ? nnbFrameOrientForRect(nnbStitchRectsPx(stitchLayout.rects, framesToDraw.length)[fIdx], isNai) : (isWideRowFrame ? 'landscape' : 'portrait'));
                 logImageDiag(`Комикс-полоса: рисуем кадр ${fIdx + 1} из ${framesToDraw.length} (${frameOrient}, слотов CHAR: ${frameRefs?.charCaptions?.length || 0}, образцов лиц: ${frameRefs?.images?.length || 0}${!isNai && !settings().imageRef ? ' — галочка «Аватарки как образец лиц» выключена' : ''})`, validatedFramePrompt);
                 say(`🎨 Рисую кадр манхвы ${fIdx + 1} из ${framesToDraw.length}…`);
                 const fUrl = await withSharedKeyRetry(async () => {
@@ -12581,7 +12645,13 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 verifiedQuotes = reconcileQuoteSpeakersWithPanels(verifiedQuotes, framesToDraw, cast, fullPostForSpk, st);
             }
             const wantBubbles = activeComicOpts.linesMode !== 'off' && verifiedQuotes.length > 0;
-            const stitchedBundle = await stitchComicFramesOnCanvas(frameUrls, verifiedQuotes, activeComicOpts.styleId, wantBubbles, true);
+            const stitchLayoutUsed = isWebtoonStrip ? null : nnbFindPageLayout(activeComicOpts.pageLayoutId, frameUrls.length);
+            if (stitchLayoutUsed) {
+                logImageDiag(`Склейка страницы: раскладка ${stitchLayoutUsed.id}`, stitchLayoutUsed.text);
+                const g = nnbStitchPageGeom(frameUrls.length);
+                stitchedLayoutRectsForMeta = nnbStitchRectsPx(stitchLayoutUsed.rects, frameUrls.length).map(r => [r.x / g.W, r.y / g.H, r.w / g.W, r.h / g.H]);
+            }
+            const stitchedBundle = await stitchComicFramesOnCanvas(frameUrls, verifiedQuotes, activeComicOpts.styleId, wantBubbles, true, stitchLayoutUsed?.rects || null);
             const stitchedData = typeof stitchedBundle === 'object' ? stitchedBundle.letteredDataUrl : stitchedBundle;
             const stitchedCleanData = typeof stitchedBundle === 'object' ? stitchedBundle.cleanDataUrl : '';
             url = await storeImage(stitchedData);
@@ -12615,7 +12685,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 charCaptions: [...charCaptions],
                 panelPrompts: [...panelPrompts],
                 comicQuotes: [...verifiedQuotes],
-                comicOpts: activeComicOpts ? { ...activeComicOpts } : null,
+                comicOpts: activeComicOpts ? { ...activeComicOpts, ...(stitchedLayoutRectsForMeta ? { pageLayoutRects: stitchedLayoutRectsForMeta } : {}) } : null,
                 cleanUnletteredUrl: cleanUnletteredUrl || url,
             };
         }
