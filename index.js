@@ -10394,11 +10394,15 @@ const NNB_PAGE_LAYOUTS = {
         { id: 'tallLeft3', text: 'panel 1 is a tall panel on the left, about 60% of the page width and the full page height; on the right a column with panel 2 at the top and panel 3 at the bottom', rects: [[0, 0, 0.6, 1], [0.6, 0, 0.4, 0.5], [0.6, 0.5, 0.4, 0.5]], chibi: 'in the gutter at the bottom edge of panel 1' },
         { id: 'slant3', text: 'panel 1 fills the top 55% of the page and has a slanted diagonal bottom border; panels 2 and 3 share the bottom part, split by a slanted border', rects: [[0, 0, 1, 0.55], [0, 0.55, 0.5, 0.45], [0.5, 0.55, 0.5, 0.45]], chibi: 'popping out of the slanted border between panels 2 and 3' },
         { id: 'strip3', text: 'panel 1 is a big panel across the full width at the top, about half of the page; panel 2 is a thin wide strip across the full width in the middle, about 18% of the page height; panel 3 fills the bottom', rects: [[0, 0, 1, 0.5], [0, 0.5, 1, 0.18], [0, 0.68, 1, 0.32]], chibi: 'tucked into the bottom right corner of panel 3' },
+        { id: 'tallStrip3', text: 'panel 1 is a tall panel on the left, about 40% of the page width and the full page height, showing the full figure; on the right panel 2 is a thin wide strip at the top, about 25% of the page height, an extreme close-up of the detail; panel 3 fills the rest of the right side below it', rects: [[0, 0, 0.4, 1], [0.4, 0, 0.6, 0.25], [0.4, 0.25, 0.6, 0.75]], chibi: 'tucked into the bottom right corner of panel 3' },
+        { id: 'eyesBottom3', text: 'panel 1 is a big panel across the full width at the top, about 55% of the page height; below it, panel 2 is a wide panel on the left, about 60% of the width, and panel 3 is a narrow tall panel on the right, cropped to a close-up of the face', rects: [[0, 0, 1, 0.55], [0, 0.55, 0.6, 0.45], [0.6, 0.55, 0.4, 0.45]], chibi: 'overlapping the top left corner of panel 3' },
     ],
     4: [
         { id: 'rows4', text: 'panel 1 is a wide panel across the full width at the top; panels 2 and 3 stand side by side in the middle row; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 1, 0.33], [0, 0.33, 0.5, 0.36], [0.5, 0.33, 0.5, 0.36], [0, 0.69, 1, 0.31]], chibi: 'in the gutter between the middle row and panel 4' },
         { id: 'tallLeft4', text: 'in the top 70% of the page a tall panel 1 on the left (about 60% of the width) and a column on the right with panel 2 above panel 3; panel 4 is a wide panel across the full width at the bottom', rects: [[0, 0, 0.6, 0.7], [0.6, 0, 0.4, 0.35], [0.6, 0.35, 0.4, 0.35], [0, 0.7, 1, 0.3]], chibi: 'overlapping the top right corner of panel 4' },
         { id: 'grid4', text: 'two rows of different widths: top row with a big panel 1 on the left (about 62% of the width) and a narrow panel 2 on the right; bottom row with a narrow panel 3 on the left and a big panel 4 on the right', rects: [[0, 0, 0.62, 0.55], [0.62, 0, 0.38, 0.55], [0, 0.55, 0.38, 0.45], [0.38, 0.55, 0.62, 0.45]], chibi: 'in the gutter between panels 3 and 4' },
+        { id: 'tallEyes4', text: 'panel 1 is a tall panel on the left, about 38% of the page width and the full page height, showing the full figure; the right column holds, from top to bottom: panel 2 (about 30% of the height), panel 3 (about 45% of the height) and panel 4 as a thin wide strip at the bottom (about 25% of the height), cropped to an extreme close-up of the eyes', rects: [[0, 0, 0.38, 1], [0.38, 0, 0.62, 0.3], [0.38, 0.3, 0.62, 0.45], [0.38, 0.75, 0.62, 0.25]], chibi: 'in the gutter between panel 1 and panel 3' },
+        { id: 'stripTop4', text: 'panel 1 is a wide panel across the full width at the top, about 45% of the page height; panel 2 is a thin wide strip across the full width below it, about 17% of the page height, an extreme close-up of the detail; panels 3 and 4 stand side by side at the bottom', rects: [[0, 0, 1, 0.45], [0, 0.45, 1, 0.17], [0, 0.62, 0.5, 0.38], [0.5, 0.62, 0.5, 0.38]], chibi: 'popping out of the border between panels 3 and 4' },
     ],
 };
 // Названия раскладок для настроек
@@ -10407,9 +10411,13 @@ const NNB_PAGE_LAYOUT_NAMES = [
     ['tallLeft3', '3 кадра: высокий слева, два справа'],
     ['slant3', '3 кадра: косые границы'],
     ['strip3', '3 кадра: большой, узкая полоса, нижний'],
+    ['tallStrip3', '3 кадра: высокий в рост слева, полоса и кадр справа'],
+    ['eyesBottom3', '3 кадра: большой сверху, снизу широкий и узкий'],
     ['rows4', '4 кадра: широкий, два в ряд, широкий'],
     ['tallLeft4', '4 кадра: высокий слева, два справа, широкий снизу'],
     ['grid4', '4 кадра: два ряда разной ширины'],
+    ['tallEyes4', '4 кадра: высокий в рост слева, справа два и полоса глаз'],
+    ['stripTop4', '4 кадра: широкий, полоса-деталь, два снизу'],
 ];
 // Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
 function nnbPickPageLayout(st, n) {
