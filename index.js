@@ -7702,6 +7702,11 @@ function isInlineTitleOrTarotQuote(fullText, matchIndex, matchFullStr, innerText
     const hasCommaOrExclBeforeDash = /^\s*,\s*[—–-]/.test(after) || (/[!?…]$/.test(inner) && /^\s*[—–-]/.test(after));
     const hasSpeechVerbAfterDash = afterDashWord && NARRATOR_SPEECH_VERBS_RE.test(afterDashWord);
     if (hasCommaOrExclBeforeDash || hasSpeechVerbAfterDash) return false;
+    // «Сугулу» — вдруг выдала я: глагол речи чуть дальше, через наречие
+    const afterDashWords = ((after.match(/^\s*,?\s*[—–-]\s*([^.!?…\n]{0,40})/) || [])[1] || '').split(/[\s,]+/).filter(Boolean).slice(0, 3);
+    if (afterDashWords.some(w => NARRATOR_SPEECH_VERBS_RE.test(w.toLowerCase()) || /^(?:выдал[аи]?|возмутил(?:ся|ась|ись)|протянул[аи]?|выпалил[аи]?|пробубнил[аи]?|ляпнул[аи]?)$/i.test(w))) return false;
+    // Реплика с начала абзаца или предложения и сразу «— строчная буква» — это речь, а не название
+    if ((/(?:^|\n|[.!?…]\s)\s*$/.test(before)) && /^\s*[—–-]\s*[а-яё]/.test(after)) return false;
 
     const precededByInlineWord = /[а-яёa-z]\s+$/i.test(before);
     if (precededByInlineWord && words.length <= 4 && inner.length <= 36 && !/[!?]$/.test(inner)) {
@@ -8200,12 +8205,12 @@ function inferSpeakerFromPostContext(postText, quoteText, cast = [], st = null, 
         : [];
     const candidates = [];
     if (names.user) candidates.push(names.user);
-    if (names.char) candidates.push(names.char);
+    for (const cn of nnbCharCandidates(names.char, st)) if (!candidates.includes(cn)) candidates.push(cn);
     for (const npc of (st?.npcs || [])) {
         if (npc?.name && !candidates.includes(npc.name)) candidates.push(npc.name);
     }
     for (const cName of activeCast) {
-        if (cName && !candidates.includes(cName)) candidates.push(cName);
+        for (const cn of nnbCharCandidates(cName, st)) if (cn && !candidates.includes(cn)) candidates.push(cn);
     }
 
     const validCandidates = candidates.filter(cName => {
@@ -8603,8 +8608,65 @@ function nnbThinkerByPronouns(quoteText, activeCast, st) {
     return fem ? boys[0] : girls[0];
 }
 
-function validateAndSanitizeQuoteSpeaker(rawSpeaker, quoteText, lastPostText, cast = [], st = null, kindHint = '', fullStoryText = '') {
-    const spk = String(rawSpeaker || '').trim();
+// Карточка на двоих и больше («Сатору и Сугуру [ПОСЛЕ СМЕНЫ]», «Аня, Боря»): это не имя того, кто говорит
+function nnbIsGroupCardName(name) {
+    const s = String(name || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s) return false;
+    const parts = s.split(/\s+(?:и|and|&|\+)\s+|\s*[,\/]\s*/i).map(x => x.trim()).filter(Boolean);
+    return parts.length >= 2 && parts.every(p => /^[A-ZА-ЯЁ]/.test(p));
+}
+// Кто стоит за именем карточки: для групповой — отдельные герои (полное имя из блокнота, если есть), иначе само имя
+function nnbCharCandidates(name, st = null) {
+    const n = String(name || '').trim();
+    if (!n) return [];
+    if (!nnbIsGroupCardName(n)) return [n];
+    const parts = n.replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim()
+        .split(/\s+(?:и|and|&|\+)\s+|\s*[,\/]\s*/i).map(x => x.trim()).filter(Boolean);
+    const out = [];
+    for (const p of parts) {
+        const npc = (st?.npcs || []).find(x => x?.name && !nnbIsGroupCardName(x.name) && (isNameMentionedInText(p, x.name) || isNameMentionedInText(x.name, p)));
+        const nm = npc?.name || p;
+        if (!out.includes(nm)) out.push(nm);
+    }
+    return out;
+}
+// Подпись над облачком: без пометок в квадратных скобках и без групповых имён
+function nnbCleanSpeakerLabel(spk) {
+    const s = String(spk || '').replace(/\s*\[[^\]]*\]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    return nnbIsGroupCardName(s) ? '' : s;
+}
+// Текст облачка: только сами слова героя, без ремарки автора («Сугулу» — вдруг выдала я → Сугулу) и без непарных кавычек
+function nnbCleanQuoteText(text, kind = 'speech') {
+    let t = String(text || '').trim();
+    if (!t || kind === 'narration') return t;
+    // Начало реплики потеряло открывающую кавычку: «Сугулу» — вдруг выдала я
+    const firstClose = t.search(/[»”]/);
+    const firstOpen = t.search(/[«“]/);
+    if (firstClose >= 0 && (firstOpen < 0 || firstClose < firstOpen)) t = (t[firstClose] === '»' ? '«' : '“') + t;
+    if (/[»”"]\s*[,.!?…]?\s*[—–-]\s+[а-яёa-z]/.test(t)) {
+        const segs = [...t.matchAll(/«([^«»]+)»|“([^“”]+)”|"([^"]+)"/g)].map(m => (m[1] || m[2] || m[3] || '').trim()).filter(Boolean);
+        if (segs.length) t = segs.join(' ');
+    }
+    // Ремарка после тире внутри реплики: «Привет, — сказала она. — Как дела?» → «Привет. Как дела?»
+    t = t.replace(/([,!?…])\s+[—–-]\s+[а-яё][^—–«»"]*?(?:\.?\s+[—–-]\s+(?=[А-ЯЁA-Z])|[.!?…]?\s*$)/g,
+        (m, p) => (p === ',' ? '.' : p) + (/[—–-]\s*$/.test(m) ? ' ' : ''));
+    // Непарные кавычки по краям
+    for (const [o, c] of [['«', '»'], ['“', '”']]) {
+        const no = (t.match(new RegExp(o, 'g')) || []).length, nc = (t.match(new RegExp(c, 'g')) || []).length;
+        if (no !== nc) t = t.split(o).join('').split(c).join('');
+    }
+    if (((t.match(/"/g) || []).length) % 2) t = t.replace(/"/g, '');
+    t = t.replace(/^[«"“\s]+(?=[^«"“]*$)/, '').replace(/\s+/g, ' ').trim();
+    return t || String(text || '').trim();
+}
+
+function validateAndSanitizeQuoteSpeaker(...args) {
+    const r = nnbValidateSpeakerInner(...args);
+    return r && nnbIsGroupCardName(r) ? '' : r;
+}
+function nnbValidateSpeakerInner(rawSpeaker, quoteText, lastPostText, cast = [], st = null, kindHint = '', fullStoryText = '') {
+    let spk = String(rawSpeaker || '').trim();
+    if (spk && nnbIsGroupCardName(spk)) spk = '';
     const names = storyNames() || {};
     const activeCast = Array.isArray(cast)
         ? cast.map(c => (typeof c === 'string' ? c : (c?.name || ''))).filter(c => c && c !== '__none__')
@@ -8665,9 +8727,14 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
     const speechVerbFragmentRe = /^(?:пророкотал[аи]?|пробормотал[аи]?|проворковал[аи]?|прочитал[аи]?|заявил[аи]?|отбрил[аи]?|уронил[аи]?|заметил[аи]?|заверещал[аи]?|фыркнул[аи]?|ф-фыркнул[аи]?|хмыкнул[аи]?|шепнул[аи]?|крикнул[аи]?|добавил[аи]?|ответил[аи]?|спросил[аи]?)\s+(?:кот|п[её]с|он|она|девушка|женщина|мужчина|хозяйка|гадалка|журналистка|юристка|бухгалтерша|деми-кошка|блондин|хирург)/i;
 
     for (const q of (llmQuotes || [])) {
+        const isNarrQ = String(q?.kind || '').toLowerCase() === 'narration';
         const rawTxt = String(q?.text || '').replace(/^[«"„“*]+|[»"”*]+$/g, '').trim();
         if (!rawTxt || speechVerbFragmentRe.test(rawTxt)) continue;
-        const restoredCandidate = restoreFullQuoteFromSource(rawTxt, lastPostText || storyText, true);
+        // Ищем в посте сперва как есть, потом без ремарки автора («Привет, — сказала она» → «Привет»)
+        const cleanedTxt = isNarrQ ? rawTxt : String(nnbCleanQuoteText(rawTxt, 'speech')).replace(/^[«"„“*]+|[»"”*]+$/g, '').trim();
+        const restoredRaw = restoreFullQuoteFromSource(rawTxt, lastPostText || storyText, true)
+            || (cleanedTxt && cleanedTxt !== rawTxt ? restoreFullQuoteFromSource(cleanedTxt, lastPostText || storyText, true) : '');
+        const restoredCandidate = (restoredRaw && !isNarrQ) ? nnbCleanQuoteText(restoredRaw, 'speech') : restoredRaw;
         if (!restoredCandidate || speechVerbFragmentRe.test(restoredCandidate)) continue;
         const words = norm(restoredCandidate).split(/\s+/).filter(w => w.length >= 2);
         let ok = false;
@@ -8699,13 +8766,23 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
 
     const fallback = extractRealQuotesFromPostText(lastPostText || storyText, defaultSpeaker, maxQ);
 
+    // Абзац поста, где стоит реплика: «полную версию» берём, только если она вся из того же абзаца (иначе это склейка чужих реплик)
+    const srcParas = cleanSourceForPos.split(/\n+/).map(p => ' ' + norm(p) + ' ').filter(p => p.trim());
+    const sameParagraph = (longTxt, shortTxt) => {
+        const sw = norm(shortTxt).split(/\s+/).filter(w => w.length >= 2);
+        let para = null, best = 0;
+        for (const p of srcParas) { const h = sw.filter(w => p.includes(' ' + w)).length; if (h > best) { best = h; para = p; } }
+        if (!para) return true;
+        const lw = norm(longTxt).split(/\s+/).filter(w => w.length >= 2);
+        return !lw.length || (lw.filter(w => para.includes(' ' + w)).length / lw.length) >= 0.85;
+    };
     const missingDialogues = [];
     for (const fb of fallback) {
         const key = norm(fb.text);
         const keyWords = key.split(/\s+/).filter(w => w.length >= 2);
         const matchIdx = existingWordsList.findIndex(ew => isSubsequenceMatch(keyWords, ew));
         const alreadyIn = seen.has(key) || matchIdx >= 0;
-        if (matchIdx >= 0 && verified[matchIdx] && fb.text.length > verified[matchIdx].text.length + 15 && fb.text.length <= 355) {
+        if (matchIdx >= 0 && verified[matchIdx] && fb.text.length > verified[matchIdx].text.length + 15 && fb.text.length <= 355 && sameParagraph(fb.text, verified[matchIdx].text)) {
             // Если fallback содержит более полную склеенную версию той же реплики или описания (например обе реплики Кайлара в абзаце или оба предложения описания, тогда как GLM выписал только одно из них) — расширяем плашку до полной версии!
             const classified = classifyCaptionKindAndSpeaker(fb, lastPostText || storyText, defaultSpeaker, cast, st, storyText);
             if (classified.kind === verified[matchIdx].kind) {
@@ -8735,7 +8812,9 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
             // Сначала пробуем склеить с уже существующим блоком того же типа (две реплики одного героя или два описания в этом абзаце)
             const normSrcForMerge = norm(cleanSourceForPos);
             for (let i = verified.length - 1; i >= 0; i--) {
-                if (verified[i].kind === md.kind && (md.kind === 'speech' || md.kind === 'narration') && (verified[i].text.length + 1 + md.text.length <= 355)) {
+                // Реплики разных героев в одно облачко не клеим
+                const sameVoice = md.kind === 'narration' || String(verified[i].speaker || '') === String(md.speaker || '');
+                if (verified[i].kind === md.kind && sameVoice && (md.kind === 'speech' || md.kind === 'narration') && (verified[i].text.length + 1 + md.text.length <= 355)) {
                     const posV = normSrcForMerge.indexOf(norm(verified[i].text).slice(0, 20));
                     const posM = normSrcForMerge.indexOf(norm(md.text).slice(0, 20));
                     const vFirst = (posV < 0 || posM < 0 || posV <= posM);
@@ -8871,15 +8950,18 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
     const normSrcClean = norm(cleanSourceForPos);
     verified.forEach((v, idx) => {
         const probe = norm(v.text).slice(0, 22).trim();
-        const pos = probe ? normSrcClean.indexOf(probe) : -1;
+        let pos = probe ? normSrcClean.indexOf(probe) : -1;
+        // Реплика без ремарки автора не идёт в посте подряд: ищем по первому слову
+        if (pos < 0) { const w1 = (norm(v.text).split(/\s+/).find(w => w.length >= 3) || ''); if (w1) { const p1 = (' ' + normSrcClean + ' ').indexOf(' ' + w1 + ' '); if (p1 >= 0) pos = p1; } }
         v._chronoPos = pos >= 0 ? pos : (idx * 1000);
     });
     verified.sort((a, b) => a._chronoPos - b._chronoPos);
     return verified.slice(0, maxQ).map((v, idx) => {
         const copy = { ...v, panel: idx + 1 };
         if (copy.speaker) {
-            copy.speaker = String(copy.speaker).replace(/(^|\s)(💭\s*)?([a-zа-яё])/g, (m, sp, ico, ch) => `${sp}${ico || ''}${ch.toUpperCase()}`);
+            copy.speaker = nnbCleanSpeakerLabel(String(copy.speaker).replace(/(^|\s)(💭\s*)?([a-zа-яё])/g, (m, sp, ico, ch) => `${sp}${ico || ''}${ch.toUpperCase()}`));
         }
+        copy.text = nnbCleanQuoteText(copy.text, copy.kind);
         delete copy._chronoPos;
         return copy;
     });
@@ -8927,12 +9009,12 @@ function reconcileQuoteSpeakersWithPanels(quotes, panelPrompts, cast = [], fullP
         : [];
     const candidates = [];
     if (names.user) candidates.push(names.user);
-    if (names.char) candidates.push(names.char);
+    for (const cn of nnbCharCandidates(names.char, st)) if (!candidates.includes(cn)) candidates.push(cn);
     for (const npc of (st?.npcs || [])) {
         if (npc?.name && !candidates.includes(npc.name)) candidates.push(npc.name);
     }
     for (const cName of activeCast) {
-        if (cName && !candidates.includes(cName)) candidates.push(cName);
+        for (const cn of nnbCharCandidates(cName, st)) if (cn && !candidates.includes(cn)) candidates.push(cn);
     }
     const povThinker = findDominantPovThinkerInPost(fullPostText, candidates);
 
@@ -8943,7 +9025,7 @@ function reconcileQuoteSpeakersWithPanels(quotes, panelPrompts, cast = [], fullP
             if (activeCast.length === 1) spk = activeCast[0];
             else if (povThinker) spk = povThinker;
         }
-        return { ...q, speaker: spk };
+        return { ...q, speaker: nnbCleanSpeakerLabel(spk) };
     });
 }
 
