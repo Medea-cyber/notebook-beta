@@ -1485,6 +1485,8 @@ const defaults = {
     autoAppearance: true,
     customComicStyles: [],
     comicOneImage: true, // манхва не NovelAI: каждая страница — одна картинка с панелями (быстрее, кадры мельче)
+    comicLayout: 'auto', // раскладка страницы одной картинкой: auto или id из NNB_PAGE_LAYOUTS
+    comicChibi: 'prompt', // чиби на странице одной картинкой: prompt (если просит промпт или стиль), always, never
     imageRef: true,
     showToasts: true,
     hideSpoilers: false,
@@ -9967,6 +9969,36 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
             saveSettings();
         });
         comicBox.append(oneImgRow);
+        // Раскладка и чиби — только для страницы одной картинкой
+        const oneImgOpts = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; margin:0 0 8px 0; font-size:0.84em;"></div>');
+        const layoutCol = $('<div><div style="opacity:0.85; margin-bottom:2px;">Раскладка страницы:</div></div>');
+        const layoutSel = $('<select class="text_pole" style="width:100%; margin:0; font-size:0.95em; padding:3px 8px;"></select>');
+        layoutSel.append('<option value="auto">🎲 Авто: каждый раз другая</option>');
+        for (const [lid, lname] of NNB_PAGE_LAYOUT_NAMES) layoutSel.append(`<option value="${lid}">${lname}</option>`);
+        layoutSel.val(settings().comicLayout || 'auto');
+        if (!layoutSel.val()) layoutSel.val('auto');
+        layoutSel.on('change', function () {
+            settings().comicLayout = String($(this).val() || 'auto');
+            saveSettings();
+        });
+        layoutCol.append(layoutSel);
+        const chibiCol = $('<div><div style="opacity:0.85; margin-bottom:2px;">Чиби на странице:</div></div>');
+        const chibiSel = $('<select class="text_pole" style="width:100%; margin:0; font-size:0.95em; padding:3px 8px;"></select>');
+        chibiSel.append('<option value="prompt">📝 Если просит промпт или стиль</option>');
+        chibiSel.append('<option value="always">🍡 Всегда</option>');
+        chibiSel.append('<option value="never">🚫 Никогда</option>');
+        chibiSel.val(settings().comicChibi || 'prompt');
+        if (!chibiSel.val()) chibiSel.val('prompt');
+        chibiSel.on('change', function () {
+            settings().comicChibi = String($(this).val() || 'prompt');
+            saveSettings();
+        });
+        chibiCol.append(chibiSel);
+        oneImgOpts.append(layoutCol, chibiCol);
+        oneImgOpts.append('<div style="grid-column:1/-1; opacity:0.7; font-size:0.92em;">Раскладка на 3 кадра работает, когда в странице 3 кадра, на 4 кадра: когда 4; иначе берётся «Авто». На откровенных страницах чиби нет никогда.</div>');
+        oneImgOpts.toggle(!!settings().comicOneImage);
+        oneImgRow.find('input').on('change', function () { oneImgOpts.toggle($(this).prop('checked')); });
+        comicBox.append(oneImgOpts);
 
         const chunkRow = $('<div style="margin-bottom:8px; font-size:0.84em;"></div>');
         const chunkHead = $('<div style="font-weight:600; margin-bottom:3px;"></div>');
@@ -10369,10 +10401,23 @@ const NNB_PAGE_LAYOUTS = {
         { id: 'grid4', text: 'two rows of different widths: top row with a big panel 1 on the left (about 62% of the width) and a narrow panel 2 on the right; bottom row with a narrow panel 3 on the left and a big panel 4 on the right', rects: [[0, 0, 0.62, 0.55], [0.62, 0, 0.38, 0.55], [0, 0.55, 0.38, 0.45], [0.38, 0.55, 0.62, 0.45]], chibi: 'in the gutter between panels 3 and 4' },
     ],
 };
-// Раскладка для страницы: не та же, что в прошлый раз в этом чате
+// Названия раскладок для настроек
+const NNB_PAGE_LAYOUT_NAMES = [
+    ['top3', '3 кадра: большой сверху, два снизу'],
+    ['tallLeft3', '3 кадра: высокий слева, два справа'],
+    ['slant3', '3 кадра: косые границы'],
+    ['strip3', '3 кадра: большой, узкая полоса, нижний'],
+    ['rows4', '4 кадра: широкий, два в ряд, широкий'],
+    ['tallLeft4', '4 кадра: высокий слева, два справа, широкий снизу'],
+    ['grid4', '4 кадра: два ряда разной ширины'],
+];
+// Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
 function nnbPickPageLayout(st, n) {
     if (n < 3) return null;
     const list = NNB_PAGE_LAYOUTS[n >= 4 ? 4 : 3];
+    const wanted = String(settings().comicLayout || 'auto');
+    const fixed = wanted !== 'auto' ? list.find(l => l.id === wanted) : null;
+    if (fixed) { if (st) st.lastPageLayout = fixed.id; return fixed; }
     const last = String(st?.lastPageLayout || '');
     const pool = list.filter(l => l.id !== last);
     const pick = pool[Math.floor(Math.random() * pool.length)] || list[0];
@@ -12329,7 +12374,9 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const gutters = Math.random() < 0.5 ? 'white gutters and thin black borders' : 'black gutters';
                 // Чиби: стиль, строка SCENE или кадры просят чиби → описание чиби из SCENE (в запрос страницы она не входит), место и размер.
                 // На откровенной странице чиби нет
-                const wantChibiInset = !explicitPage && cStyle?.id !== 'chibi' && /\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`);
+                const chibiMode = String(settings().comicChibi || 'prompt');
+                const wantChibiInset = !explicitPage && cStyle?.id !== 'chibi' && chibiMode !== 'never'
+                    && (chibiMode === 'always' || /\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`));
                 const chibiHint = wantChibiInset ? ((chibiSrc.match(/[^.;\n\[\]]*\bchibi\b[^.;\n\[\]]*/i) || [''])[0].trim().slice(0, 300)) : '';
                 const chibiLine = wantChibiInset
                     ? `Add one small chibi inset ${layout?.chibi || 'in the gutter between panels or tucked into a page corner'}${chibiHint ? ` (${chibiHint})` : ''}: 1-2 cute super-deformed chibis of characters from this scene, each keeping the hair color, hairstyle, eye color and outfit colors of its character (big head, tiny body, big shiny eyes, clean lineart), acting out what that character feels right now in an exaggerated cute way; in a sad or tense moment a soft matching feeling (teary, worried, hugging knees), never a joke that breaks the mood. The inset is about one quarter of the page width, sits fully inside the page with a clear margin from every edge and is never cut off by the page border. No text near it. Everything else on the page keeps the normal style.`
@@ -12343,7 +12390,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     castBlocks.length ? `Characters on this page (keep each one exactly the same in every panel; never swap faces, hair or clothes between them; nobody else appears unless a panel names them): ${castBlocks.join(' ')}` : '',
                     'Close-up panels of hands, ears, eyes, lips, a tail or other body parts show only the parts of the character named for that moment: their skin tone, sleeves, nails and jewellery match that character; every hand or arm is attached and enters from the panel edge with the wrist or sleeve visible; exactly as many hands as the action needs; no other people, faces or bodies in that panel. An ear or tail close-up shows that same character from the side or from behind, with the same hair color.',
                     ...panelLines,
-                    chibiLine,
+                    chibiLine || (/\bchibi\b/i.test(`${cStyle?.promptEn || ''} ${chibiSrc}`) ? 'No chibi figures and no chibi insets on this page.' : ''),
                     wantBubblesOne ? 'No speech bubbles, no captions, no letters or text anywhere — leave a little empty space near the speaking character in each panel.' : 'No speech bubbles, no captions, no letters or text anywhere.',
                 ].filter(Boolean).join('\n'));
                 logImageDiag(`Страница одной картинкой: ${framesToDraw.length} панели, раскладка ${layout?.id || 'обычная'}, образцов: ${refs?.images?.length || 0}`, pagePrompt);
