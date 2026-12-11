@@ -22059,12 +22059,19 @@ function nnbNpcRenderLookOptions(host, n, looks, opts = {}) {
     return {
         saveChecked: () => looks.forEach((x, k) => { if (saveSet.has(k) && !x._saved) x._saved = nnbNpcAddLook(n, x, false); }),
         jobs: looks.map((lk, i) => ({ n, lk, box: imgs[i] })),
-        markNoImages: () => imgs.forEach(b => b.text('без картинки')),
+        markNoImages: (why = nnbNoLookImagesReason()) => imgs.forEach(b => b.text(why).css({ fontSize: '0.78em', textAlign: 'center', padding: '4px' })),
     };
 }
 // Очередь картинок вариантов: по одной, обновляя окна; уже сохранённые наряды тоже получают картинку
+// Почему у вариантов нарядов нет картинок: пишем прямо на месте картинки, что включить
+function nnbNoLookImagesReason() {
+    const s = settings();
+    if (!s.wardrobeImages) return 'без картинки: в настройках Блокнота («🎨 Картинки и NovelAI») выключено «Рисовать образы в гардеробе»';
+    if (!canDrawScene()) return 'без картинки: не настроен генератор картинок (настройки Блокнота, «🎨 Картинки и NovelAI»)';
+    return 'без картинки';
+}
 async function nnbNpcDrawLookJobs(jobs) {
-    if (!nnbNpcCanDrawLooks()) { jobs.forEach(j => j.box.text('без картинки')); return; }
+    if (!nnbNpcCanDrawLooks()) { jobs.forEach(j => j.box.text(nnbNoLookImagesReason()).css({ fontSize: '0.78em', textAlign: 'center', padding: '4px' })); return; }
     for (const j of jobs) {
         if (j.lk.image) continue;
         j.box.text('🎨 рисую…');
@@ -22161,7 +22168,7 @@ async function openNpcMassOutfitPopup(preset = {}) {
                 if (looks.length < 2) { sec.find('div').first().text(lookError || (looks.emptyResponse ? 'Модель не ответила — проверь подключение к модели' : 'Модель не предложила наряды по формату — открой карточку героя и нажми «✨ 5 вариантов».')); continue; }
                 const r = nnbNpcRenderLookOptions(sec.find('div').first(), h, looks, { onWorn: () => sec.prop('open', false) });
                 jobs.push(...r.jobs);
-                if (!imgChk.find('input').prop('checked')) r.markNoImages();
+                if (!imgChk.find('input').prop('checked')) r.markNoImages(wantImages() ? 'без картинки: снята галочка «Рисовать картинки вариантов»' : nnbNoLookImagesReason());
             }
             status.text(`Готово: ${chosen.length} — выбирай каждому «Надеть».`);
         } catch (e) {
