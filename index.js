@@ -1483,6 +1483,8 @@ const defaults = {
     autoThink: true,
     externalMemory: false,
     autoAppearance: true,
+    appearanceGuard: true,
+    comicBatchPrompt: true,
     customComicStyles: [],
     comicOneImage: true, // манхва не NovelAI: каждая страница — одна картинка с панелями (быстрее, кадры мельче)
     comicLayout: 'auto', // раскладка страницы одной картинкой: auto или id из NNB_PAGE_LAYOUTS
@@ -3553,11 +3555,23 @@ async function sendViaTavernProfile(profileId, fullPrompt, maxTokens = 2048, lab
 }
 
 const SELF_CONTAINED_PROMPT_MARKER = '<!--SELF_CONTAINED_CONTEXT-->';
+// Задание уже содержит весь нужный контекст: историю чата не шлём, а пресет оставляем (для промптов картинок по галочке)
+const NO_HISTORY_PROMPT_MARKER = '<!--NO_CHAT_HISTORY-->';
+function nnbStripPromptMarkers(t) {
+    return String(t || '').split(SELF_CONTAINED_PROMPT_MARKER).join('').split(NO_HISTORY_PROMPT_MARKER).join('');
+}
+// Пресет для модели промптов картинок: своя галочка; пока её не трогали — как было раньше
+// (основное подключение с пресетом, отдельная модель или профиль без него)
+function nnbImgPromptWantsPreset() {
+    const v = settings().imgPromptUsePreset;
+    if (typeof v === 'boolean') return v;
+    return !String(settings().imgPromptSource || '').trim();
+}
 function buildStandaloneContextPrompt(taskPrompt) {
     const c = ctx();
     const rawStr = String(taskPrompt || '');
-    if (rawStr.includes(SELF_CONTAINED_PROMPT_MARKER)) {
-        return c.substituteParams(rawStr.replace(SELF_CONTAINED_PROMPT_MARKER, '').trim());
+    if (rawStr.includes(SELF_CONTAINED_PROMPT_MARKER) || rawStr.includes(NO_HISTORY_PROMPT_MARKER)) {
+        return c.substituteParams(nnbStripPromptMarkers(rawStr).trim());
     }
     const s = settings();
     const names = storyNames();
@@ -3652,6 +3666,7 @@ async function generateViaStandaloneTextSource(taskPrompt, maxTokens = 4096, src
 }
 
 let ownPromptIsSelfContained = false;
+let ownPromptNoHistory = false;
 let nnbForceMainChat = false; // режиссёр на «основном подключении»: мимо отдельной быстрой модели блокнота
 async function quietGenerateOnce(prompt, maxTokens = 0) {
     const c = ctx();
@@ -3659,7 +3674,8 @@ async function quietGenerateOnce(prompt, maxTokens = 0) {
     const fn = c.generateQuietPrompt;
     const rawPromptStr = String(prompt || '');
     ownPromptIsSelfContained = rawPromptStr.includes(SELF_CONTAINED_PROMPT_MARKER);
-    const cleanPromptForChat = c.substituteParams(rawPromptStr.replace(SELF_CONTAINED_PROMPT_MARKER, '').trim());
+    ownPromptNoHistory = rawPromptStr.includes(NO_HISTORY_PROMPT_MARKER);
+    const cleanPromptForChat = c.substituteParams(nnbStripPromptMarkers(rawPromptStr).trim());
     ownRequest = true;
     ownPrompt = cleanPromptForChat;
     // Временно отключаем инъекцию вариантов хода и перемотки/тренда, чтобы они не попадали в фоновые запросы блокнота
@@ -3688,6 +3704,7 @@ async function quietGenerateOnce(prompt, maxTokens = 0) {
         ownRequest = false;
         ownPrompt = '';
         ownPromptIsSelfContained = false;
+        ownPromptNoHistory = false;
         const st = store();
         if (s.enabled && s.actionPrompts && !s.actionPromptsOnClickOnly && st && !busy) {
             c.setExtensionPrompt(ACTION_INJECT_KEY, buildActionPromptsInjection(), POS_IN_CHAT, 0, false, Number(s.role) || 0);
@@ -3768,6 +3785,7 @@ function fixOwnPromptRole(data) {
     const marker = ownRequest ? (ownPrompt.slice(0, 60) || OWN_MARKER) : ffPending ? FF_MARKER : null;
     if (!marker) return;
     const msgs = data.chat;
+    if (ownRequest && ownPromptNoHistory && !ownPromptIsSelfContained) nnbDropChatHistoryFromPrompt(msgs, marker);
     for (let i = msgs.length - 1; i >= 0; i--) {
         const m = msgs[i];
         const contentStr = msgContentText(m?.content);
@@ -3790,6 +3808,28 @@ function fixOwnPromptRole(data) {
         }
         return;
     }
+}
+
+// Из готового запроса Таверны убираем сообщения истории чата (узнаём их по кусочкам текста постов), пресет и карточка остаются
+function nnbDropChatHistoryFromPrompt(msgs, marker) {
+    const norm = t => String(t || '').toLowerCase().replace(/<[^>]+>/g, ' ').replace(/[^a-zа-яё0-9]+/gi, ' ').replace(/\s+/g, ' ').trim();
+    const prints = [];
+    for (const m of (ctx().chat || []).slice(-300)) {
+        if (!m || !m.mes) continue;
+        const t = norm(m.mes);
+        if (t.length >= 30) prints.push({ w: [t.slice(0, 28), t.slice(Math.floor(t.length / 2) - 14, Math.floor(t.length / 2) + 14), t.slice(-28)] });
+        else if (t.length >= 2) prints.push({ exact: t });
+    }
+    let dropped = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+        const txt = msgContentText(msgs[i]?.content);
+        if (!txt || (marker && txt.includes(marker))) continue;
+        const c = norm(txt);
+        const isHist = prints.some(p => p.w ? p.w.some(w => c.includes(w)) : (c === p.exact || c.endsWith(' ' + p.exact)));
+        if (isHist) { msgs.splice(i, 1); dropped++; }
+    }
+    if (dropped) logImageDiag(`🧹 Из запроса к модели промптов убрана история чата: ${dropped} сообщ. (пресет и карточка оставлены)`);
+    return dropped;
 }
 
 // Модели иногда ставят вместо пробелов невидимые символы (⠀, неразрывный пробел и т.п.) —
@@ -3819,7 +3859,7 @@ function adaptWriterNoteForTask(rawWriterNote, isComicStripTask) {
     return note;
 }
 
-async function generateViaImagePromptSource(taskPrompt) {
+async function generateViaImagePromptSource(taskPrompt, maxTokens = 4096) {
     const s = settings();
     const src = String(s.imgPromptSource || '').trim();
     if (!src) return null;
@@ -3864,10 +3904,10 @@ ${writerNote}]
                 body: JSON.stringify({
                     model,
                     messages,
-                    max_tokens: 4096,
+                    max_tokens: Math.max(4096, Number(maxTokens) || 4096),
                     temperature: 0.55,
                 }),
-            }), 75000, `модель промптов картинок (${model})`);
+            }), Math.max(75000, Math.round((Number(maxTokens) || 4096) * 22)), `модель промптов картинок (${model})`);
             const text = await res.text();
             let json = null;
             try { json = JSON.parse(text); } catch (e) { /* ignore */ }
@@ -3883,7 +3923,7 @@ ${writerNote}]
     }
 
     return await withSharedKeyRetry(
-        () => sendViaTavernProfile(src, writerNote ? userOnlyPrompt : fullPrompt, 4096, 'профиль модели для промптов картинок', writerNote, true),
+        () => sendViaTavernProfile(src, writerNote ? userOnlyPrompt : fullPrompt, Math.max(4096, Number(maxTokens) || 4096), 'профиль модели для промптов картинок', writerNote, !nnbImgPromptWantsPreset()),
         'профиль промптов раскадровки',
         5,
         4000
@@ -3896,7 +3936,7 @@ async function quietGenerateImagePrompt(prompt, maxTokens = 4096) {
     const s = settings();
     if (s.imgPromptSource) {
         try {
-            const res = await generateViaImagePromptSource(prompt);
+            const res = await generateViaImagePromptSource(prompt, maxTokens);
             if (res && String(res).trim()) {
                 return stripActionTags(normalizeSpaces(res));
             }
@@ -3915,8 +3955,11 @@ ${writerNote}]
 
 `
         : '';
-    const res = await quietGenerate(writerPrefix + prompt, maxTokens);
-    if (String(res ?? '').trim() || nnbStopActive() || String(prompt || '').includes(SELF_CONTAINED_PROMPT_MARKER)) return res;
+    // История чата модели промптов не нужна: пост, внешность и прошлые кадры уже внутри задания. Пресет — по галочке
+    const wantPreset = nnbImgPromptWantsPreset();
+    const histMarker = String(prompt || '').includes(SELF_CONTAINED_PROMPT_MARKER) ? '' : (wantPreset ? NO_HISTORY_PROMPT_MARKER : SELF_CONTAINED_PROMPT_MARKER);
+    const res = await quietGenerate(histMarker + writerPrefix + prompt, maxTokens);
+    if (String(res ?? '').trim() || nnbStopActive() || !wantPreset || String(prompt || '').includes(SELF_CONTAINED_PROMPT_MARKER)) return res;
     // Пусто: Таверна при ошибке API (например 400 «check the request parameters») отдаёт расширению пустую строку.
     // Задание для картинки самодостаточное (внешность, пост, прошлые кадры уже внутри) — повторяем его одно,
     // без истории чата и пресета: так же, как работает отдельная модель промптов.
@@ -4385,7 +4428,7 @@ function parseAndApply(raw, st = store()) {
                     const parts = m[2].split('|').map(x => x.trim());
                     parts.forEach(p => {
                         const aem = p.match(/^(?:внешность_?en|теги_?внешности|appearance_?en|tags)\s*[=:]\s*(.+)$/i);
-                        if (aem) { if (settings().autoAppearance !== false && !String(n.appearanceEn || '').trim()) n.appearanceEn = aem[1].trim().replace(/\]$/, ''); return; } // не затираем уже заданные теги внешности (канон Danbooru) — менять их только вручную или кнопкой «Найти канон»
+                        if (aem) { if (settings().autoAppearance !== false && !String(n.appearanceEn || '').trim()) n.appearanceEn = nnbCastLooksFor(st, n.name) || aem[1].trim().replace(/\]$/, ''); return; } // не затираем уже заданные теги внешности (канон Danbooru) — менять их только вручную или кнопкой «Найти канон»
                         const dm = p.match(/^(?:мечта|цель|стремление)\s*[=:]\s*(.+)$/i);
                         if (dm && (!n.dream || n._allowOverwriteProfile)) { n.dream = dm[1].trim().replace(/\]$/, ''); return; }
                         const fm = p.match(/^(?:страх|боится)\s*[=:]\s*(.+)$/i);
@@ -9567,7 +9610,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
     const activeSceneSeg = hasSpecificChunk ? getActiveSceneSegmentFromFullPost(comicOpts.chunkText, rawTargetMes) : { sceneText: fullTargetText, sceneHeader: '', sceneIndex: 0 };
     const chunkHeaderNote = hasSpecificChunk
         ? `[Context of the current scene of the post (to get the location exactly right, the names of everyone who came in, their animal features — puma/cat/dog ears and tail — and their clothes throughout the scene): «${(activeSceneSeg.sceneHeader ? activeSceneSeg.sceneHeader + ' ' : '') + (activeSceneSeg.sceneText || fullTargetText).slice(0, 2600)}»]\n\n` +
-          `[🎯 TARGET PIECE OF THE POST FOR THIS MANHWA PAGE (PAGE ${(Number(comicOpts.chunkIndex) || 0) + 1} OF ${Number(comicOpts.chunkTotal) || 1}) — BUILD ALL FRAMES (PANEL1..PANEL${Number(comicOpts.framesPerPage) === 4 ? 4 : 3}) AND TAKE ALL LINES (QUOTE1..QUOTE${Number(comicOpts.framesPerPage) === 4 ? 4 : 3}) EXCLUSIVELY FROM THIS PIECE OF TEXT!]:\n` +
+          `[🎯 TARGET PIECE OF THE POST FOR THIS MANHWA PAGE (PAGE ${(Number(comicOpts.chunkIndex) || 0) + 1} OF ${Number(comicOpts.chunkTotal) || 1}) — BUILD ALL FRAMES (PANEL1..PANEL${Number(comicOpts.framesPerPage) === 4 ? 4 : 3}) AND TAKE ALL LINES (QUOTE1..QUOTE${Number(comicOpts.framesPerPage) === 4 ? 4 : 3}) EXCLUSIVELY FROM THIS PIECE OF TEXT!${comicOpts.batchAllText ? " The other pages of the chapter and their pieces are listed at the very end: storyboard them too, each from its own piece." : ""}]:\n` +
           `${targetPostMsg?.is_user ? names.user : (targetPostMsg?.name || names.char)}: «${String(comicOpts.chunkText).trim()}»`
         : (targetPostMsg
             ? `[🎯 MAIN TARGET POST TO ILLUSTRATE — determine the LOCATION (house/flat/room/street etc.), WHO IS PRESENT IN THE SCENE and WHAT THEY ARE DOING STRICTLY FROM THIS POST!]:\n` +
@@ -9592,7 +9635,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
         mcCardObj?.card ? mcCardObj.card : '',
         rawMainChDesc ? `[Description from the card of ${names.char}: ${rawMainChDesc}]` : '',
     ].filter(Boolean).join(' ');
-    const mcSceneTxt = hasSpecificChunk ? String(comicOpts.chunkText) : fullTargetText;
+    const mcSceneTxt = hasSpecificChunk ? String(comicOpts.batchAllText || comicOpts.chunkText) : fullTargetText;
     const mcInScene = isNameMentionedInText(mcCardObj?.name || names.char, mcSceneTxt) || isNameMentionedInText(mcCardObj?.name || names.char, activeSceneSeg?.sceneText || '') || (Array.isArray(forcedCast) && forcedCast.some(fc => isNameMentionedInText(fc, mcCardObj?.name || names.char)));
     const mcAppLine = !mcAppParts ? '' : (mcInScene
         ? (parseCanonFromAppearance(mcCardObj?.appearanceEn)
@@ -9600,10 +9643,10 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
             : `— ${mcCardObj?.name || names.char} (main character — be sure to describe his looks in detail in English in SCENE if he is in the frame!): ${mcAppParts}`)
         : `— ${mcCardObj?.name || names.char} (main character): HE IS NOT IN THIS PASSAGE — don't draw him and do NOT transfer his looks (hair colour, eyes, clothes) to other characters!`);
     const effectiveForcedCast = hasSpecificChunk
-        ? filterForcedCastForChunk(forcedCast, comicOpts.chunkText, rawTargetMes || fullTargetText)
+        ? filterForcedCastForChunk(forcedCast, comicOpts.batchAllText || comicOpts.chunkText, rawTargetMes || fullTargetText)
         : (Array.isArray(forcedCast) ? forcedCast : []);
     const sceneMatchText = hasSpecificChunk
-        ? `${comicOpts.chunkText || ''}\n${effectiveForcedCast.join(', ')}`
+        ? `${comicOpts.batchAllText || comicOpts.chunkText || ''}\n${effectiveForcedCast.join(', ')}`
         : `${fullTargetText}\n${effectiveForcedCast.join(', ')}`;
     const allNpcsSorted = [...(st.npcs || [])].sort((a, b) => {
         const aIn = isNameMentionedInText(a?.name || '', sceneMatchText) ? 0 : 1;
@@ -9623,9 +9666,14 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
     const canonHeaderHint = hasAnyCanonNpc
         ? ' (if a character has [Tags: ...], write them EXACTLY as here instead of \"Name (original)\", without replacing the canon with a description and without inventing another hair/eye colour!)'
         : '';
+    const drawnLooksLines = Object.values(st.castLooks || {})
+        .filter(v => v && v.name && Array.isArray(v.ident) && v.ident.length && isNameMentionedInText(v.name, sceneMatchText)
+            && !npcsForPrompt.some(n => String(n?.name || '').trim().toLowerCase().replace(/ё/g, 'е') === String(v.name).trim().toLowerCase().replace(/ё/g, 'е')))
+        .slice(0, 6).map(v => `— ${v.name}: [Tags: ${v.ident.join(', ')}] (looks as already drawn earlier — keep them)`);
     const npcCardsList = [
         mcAppLine,
         ...npcsForPrompt.map(n => `— ${n.name}: ${n.appearanceEn ? `[Tags: ${n.appearanceEn}] ` : ''}${n.card || 'a character of the story'}`),
+        ...drawnLooksLines,
     ].filter(Boolean).join('\n');
     const npcBlock = npcCardsList ? `Reference: looks and roles of the characters in this scene${canonHeaderHint}:\n${npcCardsList}` : '';
     const forcedCastLine = Array.isArray(effectiveForcedCast) && effectiveForcedCast.length
@@ -9710,7 +9758,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         ...(comicOpts && comicOpts.enabled && comicOpts.stripMode
             ? [
                 ...nnbPanelFormatLines(comicOpts, [
-                'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two — add at the end: || CHAR1: tags of the 1st || CHAR2: tags of the 2nd)',
+                'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: 1girl or 1boy, the name of the character, then their tags || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
                 'PANEL2: START STRICTLY WITH ONE OF 4 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: 1girl/1boy, solo, hand focus — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: 1girl/1boy, solo, close-up, upper body, jawline, chin, collarbone — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters). An intimate 18+ moment is not a type — write it as a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: 1girl, solo, close-up, portrait, upper body OR 1boy, solo, close-up, portrait, upper body — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
@@ -10097,6 +10145,12 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
         chibiCol.toggle(!!settings().comicOneImage);
         oneImgRow.find('input').on('change', function () { chibiCol.toggle($(this).prop('checked')); });
         comicBox.append(oneImgOpts);
+        const batchRow = $(`<label class="checkbox_label" style="margin:0 0 8px 0; font-size:0.84em;" title="Модель получает правила и внешность героев один раз и раскладывает все страницы главы в одном ответе: дешевле и одежда не «плывёт» между страницами. Если модель вернёт не все страницы, недостающие раскадруются по одной"><input type="checkbox"> 📚 Раскадровка всей главы одним запросом к модели</label>`);
+        batchRow.find('input').prop('checked', settings().comicBatchPrompt !== false).on('change', function () {
+            settings().comicBatchPrompt = $(this).prop('checked');
+            saveSettings();
+        });
+        comicBox.append(batchRow);
 
         const chunkRow = $('<div style="margin-bottom:8px; font-size:0.84em;"></div>');
         const chunkHead = $('<div style="font-weight:600; margin-bottom:3px;"></div>');
@@ -10406,6 +10460,35 @@ function nnbPersonaCard(st, userName, c) {
     const appEn = String(st?.wardrobe?.customAppearanceEn || st?.wardrobe?.appearance || '').trim();
     return { name: userName, card: String(pd), appearanceEn: appEn, __persona: true };
 }
+// Внешность людей, которых уже рисовали (с первого кадра): для НПС без карточки или с пустой «Внешностью (англ.)»
+function nnbCastLooksFor(st, name) {
+    const v = st?.castLooks?.[String(name || '').trim().toLowerCase().replace(/ё/g, 'е')];
+    return v && Array.isArray(v.ident) && v.ident.length ? v.ident.join(', ') : '';
+}
+function nnbRememberCastLooks(st, name, ident, gender = '') {
+    if (!st || !name || settings().autoAppearance === false || nnbIsHeroineName(name)) return; // внешность героини — из гардероба
+    const id = (ident || []).filter(Boolean);
+    if (id.length < 2) return;
+    const key = String(name).trim().toLowerCase().replace(/ё/g, 'е');
+    if (!st.castLooks || typeof st.castLooks !== 'object') st.castLooks = {};
+    if (st.castLooks[key]) return;
+    st.castLooks[key] = { name: String(name).trim(), ident: id.slice(0, 14), gender: gender || '' };
+    const card = (st.npcs || []).find(n => String(n?.name || '').trim().toLowerCase().replace(/ё/g, 'е') === key);
+    if (card && !String(card.appearanceEn || '').trim()) card.appearanceEn = id.join(', ');
+    logImageDiag(`🧬 Внешность «${name}» запомнена с первого появления${card ? ' (и записана в карточку героя)' : ''}`, id.join(', '));
+    try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
+}
+// Имена героев в тегах кадра нужны только Блокноту (чтобы понять, кто где). NovelAI имя без канона не знает
+// или путает с другим персонажем («Anya» → Аня Форджер), поэтому перед рисованием такие теги убираем
+function nnbStripNameTokensForNai(text, names) {
+    const res = (names || []).map(n => nnbNameLatinRe(n)).filter(Boolean);
+    if (!res.length) return String(text || '');
+    return String(text || '').split(/\s*,\s*/).filter(t => {
+        const tt = t.trim().replace(/^[([{]+|[)\]}]+$/g, '').replace(/^\d+(?:\.\d+)?::|::$/g, '').trim();
+        if (!tt || !/^[A-ZА-ЯЁ][\w'’-]*(?:\s+[A-ZА-ЯЁ][\w'’-]*){0,2}$/.test(tt)) return true;
+        return !res.some(re => re.test(tt));
+    }).join(', ');
+}
 function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap = null) {
     const out = [];
     if (!st) return out;
@@ -10425,6 +10508,15 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         if (!nm || seen.has(nm)) continue;
         if (castLow.length && !castLow.some(cn => cn === nm || (cn.length >= 3 && nm.length >= 3 && (cn.includes(nm) || nm.includes(cn))))) continue;
         seen.add(nm);
+        // карточка без внешности, но героя уже рисовали (запомнили с первого кадра) — берём ту внешность
+        if (!String(n.appearanceEn || '').trim() && !n.__persona && nnbCastLooksFor(st, n.name)) {
+            const lk = nnbCastLooksFor(st, n.name);
+            if (settings().autoAppearance !== false && (st.npcs || []).includes(n)) {
+                n.appearanceEn = lk;
+                logImageDiag(`🧬 Внешность «${n.name}» взята из первого кадра, где он(а) уже был(а) нарисован(а)`, lk);
+                try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
+            } else n = { ...n, appearanceEn: lk };
+        }
         let canon = null;
         try { canon = parseCanonFromAppearance(n.appearanceEn); } catch (e) { /* ignore */ }
         let gender = '';
@@ -10435,16 +10527,39 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
             full: nnbIsHeroineName(n.name) && !!outfitKey, // наряд из гардероба героини — целиком
             removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
     }
+    // Люди из CAST без карточки героя (новый НПС, официант). Кого уже рисовали — с запомненной внешностью, остальные — «чужие»
+    const normNm = x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const userLow = normNm((() => { try { return ctx().name1; } catch (e) { return ''; } })());
+    const inReg = nm => out.some(h => { const a = normNm(h.name), b = normNm(nm); return a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))); });
+    const castNames = (Array.isArray(cast) ? cast : []).map(x => String(typeof x === 'string' ? x : (x?.name || '')).trim())
+        .filter(x => x && x !== '__none__' && normNm(x) !== userLow && !/^(none|нет|никого)$/i.test(x));
+    for (const nm of castNames) {
+        if (inReg(nm)) continue;
+        const lk = nnbCastLooksFor(st, nm);
+        if (!lk) continue;
+        const ident = nnbIdentityTokens(lk);
+        const outfitKey = Object.keys(outfitMap || {}).find(k => normNm(k) === normNm(nm));
+        out.push({ name: nm, gender: st.castLooks?.[normNm(nm)]?.gender || '', ident, feats: nnbFeatWords(ident.join(', ')), learned: true, outfit: outfitKey ? outfitMap[outfitKey] : '', canon: '', postCats: postCatsMap ? (postCatsMap[normNm(nm)] || null) : null, full: false, removed: null });
+    }
+    out.strangers = castNames.filter(nm => !inReg(nm));
     // Слоты 1-го кадра: кому из героев какой слот. Для героя без «Внешности (англ.)» запоминаем его внешность из этого слота
     const p1 = parsePanelTextAndCharSlots(firstPanelRaw || '');
-    for (const cap of (p1.charCaptions || [])) {
-        const h = nnbMatchHero(out, cap, nnbSlotGender(cap));
+    const p1Caps = (p1.charCaptions || []).length ? p1.charCaptions
+        : (nnbFramePeople(p1.prompt || firstPanelRaw || '').length === 1 ? [p1.prompt || firstPanelRaw || ''] : []);
+    for (const cap of p1Caps) {
+        const h = nnbMatchHero(out, cap, nnbSlotGender(cap), '', out.strangers);
         if (h && !h.ident.length) {
             h.ident = nnbIdentityTokens(stripActionAndPropTagsFromCharCaption(cap));
             h.feats = nnbFeatWords(h.ident.join(', '));
             h.learned = true;
+            nnbRememberCastLooks(st, h.name, h.ident, nnbSlotGender(cap));
         }
         if (h && !h.gender) h.gender = nnbSlotGender(cap);
+        if (!h) {
+            // слот назван именем человека без карточки — запоминаем его внешность с первого появления
+            const who = out.strangers.find(nm => nnbNameLatinRe(nm)?.test(cap));
+            if (who) nnbRememberCastLooks(st, who, nnbIdentityTokens(stripActionAndPropTagsFromCharCaption(cap)), nnbSlotGender(cap));
+        }
     }
     return out;
 }
@@ -10573,7 +10688,7 @@ function nnbPanelFormatLines(comicOpts, defaults) {
         const k = i + 1;
         if (sh === 'strip') return `PANEL${k}: full English prompt of frame ${k} — it fills a THIN WIDE STRIP: an extreme close-up of ONE detail of this moment (eyes, lips, hands or an object), no full figures, no second person`;
         if (sh === 'tall') return `PANEL${k}: full English prompt of frame ${k} — it fills a TALL NARROW panel: ONE character of this moment, solo, full body from head to toe (standing or sitting), looks + clothes + surroundings`;
-        if (sh === 'wide') return `PANEL${k}: full English prompt of frame ${k} — it fills a WIDE panel: wide shot of the place with the 1–2 characters of this moment, looks + clothes (if two — add at the end: || CHAR1: tags of the 1st || CHAR2: tags of the 2nd)`;
+        if (sh === 'wide') return `PANEL${k}: full English prompt of frame ${k} — it fills a WIDE panel: wide shot of the place with the 1–2 characters of this moment, looks + clothes (if two or more — add at the end: || CHAR1: 1girl or 1boy, the name of the character, then their tags || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))`;
         return line;
     });
 }
@@ -10695,7 +10810,7 @@ function nnbHeroNamedIn(h, text) {
     const re = nnbNameLatinRe(h?.name);
     return !!(re && re.test(String(text || '')));
 }
-function nnbMatchHero(pageCast, text, gender, speakerHint = '') {
+function nnbMatchHero(pageCast, text, gender, speakerHint = '', strangers = []) {
     const pool = (pageCast || []).filter(h => !gender || !h.gender || h.gender === gender);
     if (!pool.length) return null;
     // Имя героя прямо в тексте кадра («1girl, Anya, …») надёжнее любых догадок по полу и приметам
@@ -10704,6 +10819,8 @@ function nnbMatchHero(pageCast, text, gender, speakerHint = '') {
         const inPool = named.filter(h => pool.includes(h));
         return inPool.length === 1 ? inPool[0] : null; // назван кто-то другой (уже занят или другого пола) — не подставляем чужую внешность
     }
+    // назван человек не из списка героев (официант, новый НПС без карточки) — внешность героев ему не подставляем
+    if ((strangers || []).some(nm => nnbNameLatinRe(nm)?.test(String(text || '')))) return null;
     if (speakerHint) {
         const sp = String(speakerHint).toLowerCase().replace(/ё/g, 'е');
         const bySp = pool.find(h => { const hn = String(h.name).toLowerCase().replace(/ё/g, 'е'); return hn === sp || (sp.length >= 3 && (hn.includes(sp) || sp.includes(hn))); });
@@ -10713,7 +10830,8 @@ function nnbMatchHero(pageCast, text, gender, speakerHint = '') {
     // Пол кого-то из героев неизвестен — «единственная девушка» может оказаться не той: тогда только по приметам
     const unknownGender = pool.some(h => !h.gender);
     const cand = strict.length ? strict : pool;
-    if (cand.length === 1 && !(unknownGender && pool.length > 1)) return cand[0];
+    // на странице есть люди не из списка героев — «единственный парень» может оказаться ими: тогда только по приметам
+    if (cand.length === 1 && !(unknownGender && pool.length > 1) && !(strangers || []).length) return cand[0];
     // сравниваем только приметы внешности кадра (волосы, глаза, уши…), не цвета одежды
     const tf = nnbFeatWords(String(text || '').split(/\s*,\s*/).filter(x => NNB_IDENT_RE.test(x) && !nnbClothCat(x)).join(', '));
     const lowText = String(text || '').toLowerCase();
@@ -10748,11 +10866,12 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     // интимная сцена — одежду из памяти НЕ добавляем (оставляем только то, что модель сама написала: open shirt и т.п.)
     if (nnbIsNsfwActPrompt(d) || /\b(nude|naked|completely nude|topless|undressing)\b/i.test(d)) lockClothes = false;
     const headless = /\b(head out of frame|face out of frame|cropped head|headless)\b/i.test(d);
+    const strangers = pageCast.strangers || [];
     if (slots.length) {
         const used = new Set();
         slots = slots.map(cap => {
             const g = nnbSlotGender(cap);
-            const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), cap, g);
+            const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), cap, g, '', strangers);
             if (h) used.add(h);
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
             if (h && h.outfit && lockClothes) {
@@ -10766,7 +10885,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     const people = nnbFramePeople(d);
     if (!people.length || headless) return { desc: d, caps: slots };
     if (people.length === 1) {
-        const h = nnbMatchHero(pageCast, d, people[0], panelSpeakers[0] || '');
+        const h = nnbMatchHero(pageCast, d, people[0], panelSpeakers[0] || '', strangers);
         if (h && (h.ident.length || h.outfit)) {
             const before = d;
             if (h.ident.length) d = nnbApplyIdentityLock(d, h);
@@ -10779,11 +10898,12 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         return { desc: d, caps: slots };
     }
     // Двое и больше без слотов: NovelAI сам выдумает лица и смешает их. Даём каждому слот с его внешностью
+    if (strangers.length) return { desc: d, caps: slots }; // кто-то на странице не из списка героев — раздать внешность наугад нельзя
     const used = new Set();
     const built = [];
     for (const g of people.slice(0, 4)) {
         const pool = pageCast.filter(x => !used.has(x));
-        const h = nnbMatchHero(pool, d, g, panelSpeakers.find(spk => pool.some(x => x.name === spk && x.gender === g)) || '')
+        const h = nnbMatchHero(pool, d, g, panelSpeakers.find(spk => pool.some(x => x.name === spk && x.gender === g)) || '', strangers)
             || (pool.filter(x => x.gender === g).length === 1 ? pool.find(x => x.gender === g) : null);
         if (!h) return { desc: d, caps: slots }; // не можем однозначно сопоставить — лучше не трогать, чем перепутать
         used.add(h);
@@ -12009,8 +12129,55 @@ function stopBackgroundGenerationKeepAlive() {
 }
 
 let sceneDrawing = false;
+// 📚 Один запрос на всю главу: правила и внешность героев модель читает один раз и раскладывает все страницы сразу,
+// поэтому одежда и внешность не «плывут» от страницы к странице. Потом ответ механически режется по страницам.
+// pages: [{ text, index, total }]. Возвращает массив (по страницам) { raw, layoutId } или null для страниц, которых нет в ответе
+async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseOpts, pages) {
+    const n = Array.isArray(pages) ? pages.length : 0;
+    if (!st || n < 2 || !baseOpts) return null;
+    const framesN = Number(baseOpts.framesPerPage) === 4 ? 4 : 3;
+    const isStitch = settings().imageSource === 'novelai' || !settings().comicOneImage;
+    const noLayout = ['webtoon', 'yonkoma'].includes(String(baseOpts.styleId || ''));
+    const layouts = pages.map(() => (noLayout ? '' : (nnbPickPageLayout(st, framesN, isStitch)?.id || '')));
+    const firstOpts = { ...baseOpts, chunkIndex: pages[0].index, chunkTotal: pages[0].total, chunkText: pages[0].text, pageLayoutId: '', batchAllText: pages.map(p => p.text).join('\n') };
+    delete firstOpts.preparedRaw;
+    let req = scenePromptRequest(st, mesId, camMode, forcedCast, whisper, firstOpts);
+    const pageLines = pages.map((p, k) => {
+        const lay = nnbFindPageLayout(layouts[k], framesN);
+        const note = lay ? nnbLayoutPanelNotes(lay, framesN).replace(/^\n+/, '') : '';
+        return `PAGE ${k + 1}${k === 0 ? ' (the TARGET PIECE above)' : ''}: «${String(p.text || '').trim()}»${note ? `\n${note}` : ''}`;
+    });
+    req += `\n\n[📚 WHOLE-CHAPTER MODE: storyboard ALL ${n} pages of this chapter in ONE answer, page by page in order. Each page has its own piece of the post below: build its PANEL and QUOTE lines ONLY from its own piece, following all the rules above. Keep every character's looks and clothes identical on all pages unless the text changes them.\n\n${pageLines.join('\n\n')}\n\nANSWER FORMAT: for every page first a line «=== PAGE k ===», then its lines exactly as in the template above (CAST:, PANEL1..PANEL${framesN}, the QUOTE lines). All ${n} pages, no other text.]`;
+    const budget = Math.min(16384, 4096 + 1400 * n);
+    logImageDiag(`📚 Один запрос на всю главу: раскадровка ${n} стр. (задание ≈${Math.round(req.length / 3.2)} токенов, лимит ответа ${budget}), раскладки: ${layouts.map((l, k) => `стр.${k + 1} ${l || "обычная"}`).join(", ")}`);
+    if (busy && !await nnbWaitNotBusy()) { logImageDiag('📚 Блокнот занят — страницы раскадрую по одной'); return null; }
+    let raw = '';
+    try {
+        raw = await withBusy(`📚 Модель составляет раскадровку всей главы (${n} стр.)…`, () => quietGenerateImagePrompt(req, budget)) || '';
+    } catch (e) {
+        if (nnbIsStopError(e)) throw e;
+        console.warn('[npc_notebook] batch storyboard', e);
+    }
+    const parts = String(raw).split(/^[ \t>*_#=~-]*(?:PAGE|СТРАНИЦА)\s*[#№]?\s*(\d+)\b[^\n]*$/gim);
+    const out = pages.map(() => null);
+    for (let k = 1; k + 1 < parts.length; k += 2) {
+        const idx = Number(parts[k]) - 1;
+        const body = String(parts[k + 1] || '').trim();
+        const panels = body.split(/\r?\n/).filter(l => /^(?:\d+[.)]\s*)?(?:PANEL|FRAME|КАДР)\s*[_#№]?\s*\d/i.test(l.replace(/^[\s>*_#-]+/, ''))).length;
+        if (idx >= 0 && idx < n && !out[idx] && panels >= 2) out[idx] = { raw: body, layoutId: layouts[idx] };
+    }
+    const okN = out.filter(Boolean).length;
+    logImageDiag(okN === n
+        ? `📚 Раскадровка всей главы получена: ${n} из ${n} стр.`
+        : `📚 Из общего запроса получено ${okN} из ${n} стр.; остальные модель раскадрует по одной`, String(raw).slice(0, 600));
+    return okN ? out : null;
+}
+
 async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null, sceneOnly = false) {
     const startChatId = ctx().chatId;
+    // раскадровка этой страницы уже пришла в общем запросе на главу — второй раз модель не спрашиваем
+    const preparedRaw = String(comicOpts?.preparedRaw || '').trim();
+    if (comicOpts && 'preparedRaw' in comicOpts) { comicOpts = { ...comicOpts }; delete comicOpts.preparedRaw; }
     const chatChanged = () => {
         if (ctx().chatId === startChatId) return false;
         logImageDiag('Чат сменился — картинка не прикреплена');
@@ -12065,7 +12232,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             await nnbAutoFillCastAppearance(st, mesId, comicOpts);
             // внешность героини — та же, что в примерочной, и свежая (если Персону поправили)
             if (!nnbCamIsPov(camMode)) { try { await ensureHeroineAppearanceEnForNai(st, st.wardrobe?.active); } catch (e) { /* ignore */ } }
-            if (isComicMode && comicOpts.stripMode && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) {
+            if (isComicMode && comicOpts.stripMode && !preparedRaw && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) {
                 const nPre = Number(comicOpts.framesPerPage) === 4 ? 4 : 3;
                 const isStitchPre = settings().imageSource === 'novelai' || !settings().comicOneImage;
                 comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre)?.id || '';
@@ -12075,7 +12242,12 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             let lastWasEmpty = false;
             let lastHadNoPanels = false;
             let busySkips = 0;
-            for (let attempt = 1; attempt <= 3; attempt++) {
+            if (preparedRaw) {
+                raw = preparedRaw;
+                lastPromptRaw = raw;
+                logImageDiag('📚 Раскадровка страницы взята из общего запроса на главу', raw.slice(0, 400));
+            }
+            for (let attempt = preparedRaw ? 4 : 1; attempt <= 3; attempt++) {
                 let req = basePromptReq;
                 if (attempt > 1 && lastHadNoPanels) req = `${basePromptReq}\n\n[IMPORTANT: your previous reply had no PANEL lines. Output the storyboard RIGHT AWAY in the required format: CAST:, then PANEL1:, PANEL2:, PANEL3: (PANEL4: if 4 frames are requested), each with English comma-separated tags, then the QUOTE lines. No reasoning, no explanations.]`;
                 else if (attempt > 1 && !lastWasEmpty) req = `${basePromptReq}\n\n[IMPORTANT: last time your reply contained reasoning. Don't reason or explain — output the finished lines in the required format RIGHT AWAY; PANEL/SCENE lines contain only English comma-separated tags.]`;
@@ -12238,7 +12410,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
         for (let pi = 0; pi < panelPrompts.length; pi++) {
             panelPrompts[pi] = replaceOriginalPlaceholderWithNpcAppearance(panelPrompts[pi], st);
         }
-        {
+        if (settings().appearanceGuard === false) logImageDiag('🛡 Страж внешности выключен: внешность, канон-теги и одежду в кадрах не подставляю, рисую как написала модель');
+        if (settings().appearanceGuard !== false) {
             const beforeFix = [desc, ...charCaptions, ...panelPrompts].join(' ### ');
             desc = enforceNpcCanonAppearance(desc, st);
             charCaptions = charCaptions.map(c => enforceNpcCanonAppearance(c, st));
@@ -12617,7 +12790,9 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     }
                     const panelSpeakers = (Array.isArray(rawLlmQuotes) ? rawLlmQuotes : [])
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
-                    const enforced = nnbEnforcePageCastOnFrame(rawFrameDesc, parsedPanel.charCaptions, pageCastReg, panelSpeakers, st, !pageClothesChange);
+                    const enforced = settings().appearanceGuard !== false
+                        ? nnbEnforcePageCastOnFrame(rawFrameDesc, parsedPanel.charCaptions, pageCastReg, panelSpeakers, st, !pageClothesChange)
+                        : { desc: rawFrameDesc, caps: parsedPanel.charCaptions || [] };
                     rawFrameDesc = enforced.desc;
                     parsedPanel.charCaptions = enforced.caps;
                     // Первый кадр страницы (средний план) — источник памяти одежды: запоминаем, у кого её ещё нет или кто переоделся
@@ -12626,7 +12801,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                         const frameSources = (enforced.caps && enforced.caps.length) ? enforced.caps
                             : (nnbFramePeople(rawFrameDesc).length === 1 && !/\b(head out of frame|hand focus|no humans)\b/i.test(rawFrameDesc) ? [rawFrameDesc] : []);
                         frameSources.forEach(cap => {
-                            const h = nnbMatchHero(pageCastReg.filter(x => !usedH.has(x)), cap, nnbSlotGender(cap));
+                            const h = nnbMatchHero(pageCastReg.filter(x => !usedH.has(x)), cap, nnbSlotGender(cap), '', pageCastReg.strangers || []);
                             if (!h) return;
                             usedH.add(h);
                             if (nnbUpgradeOutfitColors(st, h.name, cap)) {
@@ -12663,7 +12838,14 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     ? (parsedPanel.charCaptions || []).map(c => enforceMonochromeMangaPrompt(c, false))
                     : parsedPanel.charCaptions;
                 const frameRefs = buildRefsForSingleComicFrame(refs, cleanRawFrame, cleanPanelCaps, fIdx, who);
-                const validatedFramePrompt = isNai ? validateComicFrameBeforeNai(framePrompt, frameRefs, fIdx) : framePrompt;
+                let validatedFramePrompt = isNai ? validateComicFrameBeforeNai(framePrompt, frameRefs, fIdx) : framePrompt;
+                if (isNai) {
+                    const nameList = [...(pageCastReg || []).filter(h => !h.canon).map(h => h.name), ...((pageCastReg && pageCastReg.strangers) || [])];
+                    const b4 = [validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ');
+                    validatedFramePrompt = nnbStripNameTokensForNai(validatedFramePrompt, nameList);
+                    if (frameRefs && Array.isArray(frameRefs.charCaptions)) frameRefs.charCaptions = frameRefs.charCaptions.map(c => nnbStripNameTokensForNai(c, nameList));
+                    if ([validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ') !== b4) logImageDiag(`Кадр ${fIdx + 1}: имена героев убраны из тегов для NovelAI (он их не знает или путает с другими персонажами)`);
+                }
                 // Для 3 кадров: 1-й landscape + 2-й и 3-й portrait; для 4 кадров (манхва 1+2+1): 1-й и 4-й landscape, 2-й и 3-й portrait
                 const isWideRowFrame = (framesToDraw.length === 3 && fIdx === 0) || (framesToDraw.length === 4 && (fIdx === 0 || fIdx === 3));
                 const stitchLayout = isWebtoonStrip ? null : nnbFindPageLayout(activeComicOpts.pageLayoutId, framesToDraw.length);
@@ -13554,6 +13736,13 @@ async function showScenePopup(mesId, forceAsk = false) {
         const fullRawMesForPassport = String(cInit.chat?.[tIdxInit]?.mes || '');
         try {
             const stopEpoch0 = NNB_STOP.epoch;
+            let chapterBatch = null;
+            if (settings().comicBatchPrompt !== false && comicOpts.stripMode) {
+                _chapterDrawStatus = `раскадровка всей главы (${chunks.length} стр.)`;
+                try { if (note && note.find) note.find('.toast-message').text(`Модель составляет раскадровку всей главы (${chunks.length} стр.) одним запросом…`); } catch (e) { /* ignore */ }
+                chapterBatch = await nnbBatchStoryboard(store(), mesId, camMode, forcedCast, whisper, comicOpts, chunks);
+                if (ctx().chatId !== startChatId) return;
+            }
             for (let i = 0; i < chunks.length; i++) {
                 if (ctx().chatId !== startChatId) return;
                 if (NNB_STOP.epoch !== stopEpoch0) { logImageDiag('⏹ Глава остановлена вручную'); break; }
@@ -13585,10 +13774,12 @@ async function showScenePopup(mesId, forceAsk = false) {
                         boyCast: [...chapterCanonByGender.boyCast],
                         girlCast: [...chapterCanonByGender.girlCast],
                     },
+                    ...(chapterBatch?.[i] ? { preparedRaw: chapterBatch[i].raw, pageLayoutId: chapterBatch[i].layoutId } : {}),
                 };
                 let pageRes = null;
                 for (let pageAttempt = 1; pageAttempt <= 4; pageAttempt++) {
                     if (ctx().chatId !== startChatId) return;
+                    if (pageAttempt > 1) delete chunkComicOpts.preparedRaw; // повтор страницы — уже со своим запросом
                     pageRes = await drawScene(null, mesId, camMode, null, forcedCast, whisper, chunkComicOpts);
                     if (ctx().chatId !== startChatId) return;
                     if (pageRes?.url || NNB_STOP.epoch !== stopEpoch0) break;
@@ -14033,7 +14224,7 @@ async function editQuotesForSpecificPageUrl(mesId, sceneMeta, targetUrl) {
     toastr.success('Облачка речи, мыслей и описания обновлены на этой странице!', '💬 Текст манхвы');
 }
 
-async function rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targetUrl, regeneratePromptFromChunk = false) {
+async function rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targetUrl, regeneratePromptFromChunk = false, prepared = null) {
     if (sceneDrawing || multiPageKeepAliveActive) return toastr.info(`⏳ Комикс уже рисуется${_chapterDrawStatus ? ` (${_chapterDrawStatus})` : ''} — подожди завершения`, '🔄 Модель уже занята');
     const idxInHist = Array.isArray(sceneMeta?.history) ? sceneMeta.history.indexOf(targetUrl) : -1;
     const pMeta = sceneMeta?.pageMetaMap?.[targetUrl] || null;
@@ -14068,6 +14259,7 @@ async function rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targetUrl, rege
                 chunkTotal: wholePost ? 1 : (savedChunkTxt && Number(cOpts?.chunkTotal) > 0 ? Number(cOpts.chunkTotal) : (chunks.length || 1)),
                 chunkText: chObj ? chObj.text : '',
                 ...(wholePost ? { fullPost: true } : {}),
+                ...(prepared && prepared.raw ? { preparedRaw: prepared.raw, pageLayoutId: prepared.layoutId || '' } : {}),
             };
             // старые «канон главы» и паспорт сохранены вместе со страницей — если та страница была ошибочной, они повторяют ошибку
             delete freshOpts.chapterCanonByGender;
@@ -14101,6 +14293,64 @@ async function rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targetUrl, rege
         await attachToLastMessage(res.url, mesId, sceneMeta, true, res.chatId);
         delete sceneMeta.replaceHistory;
         toastr.success(`Страница ${pageNum} успешно обновлена на своём месте в ленте!`, '🔄 Страница обновлена');
+    }
+}
+
+// Перерисовать сразу несколько страниц главы: выбор галочками, по старым промптам или с новой раскадровкой (одним запросом)
+async function nnbRerollSelectedManhwaPages(mesId, sceneMeta) {
+    const urls = Array.isArray(sceneMeta?.history) ? [...sceneMeta.history] : [];
+    if (urls.length < 2) return;
+    if (sceneDrawing || multiPageKeepAliveActive) return toastr.info('⏳ Комикс уже рисуется — подожди завершения', '🔄 Модель занята');
+    const el = $('<div class="nnb-pop"></div>');
+    el.append('<h3>🔄 Перерисовать несколько страниц</h3>');
+    el.append('<div style="font-size:0.85em; opacity:0.8; margin-bottom:6px;">Отметь страницы галочками. Остальные страницы не трогаются.</div>');
+    const grid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(105px, 1fr)); gap:8px; max-height:50vh; overflow-y:auto; padding:2px;"></div>');
+    urls.forEach((u, i) => {
+        const cell = $(`<label style="display:flex; flex-direction:column; gap:4px; cursor:pointer; font-size:0.85em; margin:0;"><img alt="" loading="lazy" style="width:100%; border-radius:6px; display:block;"><span style="display:flex; align-items:center; gap:5px;"><input type="checkbox" class="nnb-rr-cb" data-i="${i}" style="width:17px; height:17px; margin:0;"> Страница ${i + 1}</span></label>`);
+        cell.find('img').attr('src', u);
+        grid.append(cell);
+    });
+    el.append(grid);
+    const allRow = $('<div style="display:flex; gap:6px; margin:6px 0;"></div>');
+    allRow.append($('<div class="menu_button" style="margin:0; padding:3px 9px; font-size:0.8em;">Отметить все</div>').on('click', () => el.find('.nnb-rr-cb').prop('checked', true)));
+    allRow.append($('<div class="menu_button" style="margin:0; padding:3px 9px; font-size:0.8em;">Снять все</div>').on('click', () => el.find('.nnb-rr-cb').prop('checked', false)));
+    el.append(allRow);
+    let choice = null;
+    const btns = $('<div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"></div>');
+    const pick = mode => {
+        const sel = el.find('.nnb-rr-cb:checked').toArray().map(x => Number($(x).attr('data-i'))).filter(i => Number.isInteger(i));
+        if (!sel.length) return toastr.info('Отметь хотя бы одну страницу', '🔄 Перерисовка');
+        choice = { mode, sel };
+        closePopupOf(el);
+    };
+    btns.append($('<div class="menu_button nnb-btn-primary" style="flex:1; margin:0; padding:5px 9px; font-size:0.82em; text-align:center;"><i class="fa-solid fa-rotate"></i> Перерисовать кадры по тем же промптам</div>').on('click', () => pick('same')));
+    btns.append($('<div class="menu_button" style="flex:1; margin:0; padding:5px 9px; font-size:0.82em; text-align:center;" title="Модель заново раскладывает выбранные страницы по сюжету: несколько страниц одним запросом"><i class="fa-solid fa-wand-magic-sparkles"></i> Новая раскадровка по сюжету</div>').on('click', () => pick('fresh')));
+    el.append(btns);
+    await openPopup(el, true);
+    if (!choice) return;
+    const targets = choice.sel.map(i => urls[i]).filter(Boolean);
+    let prepared = {};
+    if (choice.mode === 'fresh' && targets.length >= 2 && settings().comicBatchPrompt !== false) {
+        const withText = targets.map(u => ({ u, o: sceneMeta?.pageMetaMap?.[u]?.comicOpts || null }))
+            .filter(x => x.o && x.o.stripMode && String(x.o.chunkText || '').trim() && !x.o.fullPost);
+        if (withText.length >= 2) {
+            const base = { ...withText[0].o };
+            delete base.chapterCanonByGender;
+            delete base.chapterCharPassport;
+            const res = await nnbBatchStoryboard(store(), mesId, sceneMeta.camMode || 'third', sceneMeta.cast?.filter(x => x !== '__none__') || null, '', base,
+                withText.map(x => ({ text: x.o.chunkText, index: Number(x.o.chunkIndex) || 0, total: Number(x.o.chunkTotal) || urls.length })));
+            if (res) withText.forEach((x, k) => { if (res[k]) prepared[x.u] = res[k]; });
+        }
+    }
+    startBackgroundGenerationKeepAlive();
+    try {
+        for (let k = 0; k < targets.length; k++) {
+            if (nnbStopActive()) break;
+            logImageDiag(`🔄 Перерисовка выбранных страниц: ${k + 1} из ${targets.length}`);
+            await rerollSpecificManhwaPageInPlace(mesId, sceneMeta, targets[k], choice.mode === 'fresh', prepared[targets[k]] || null);
+        }
+    } finally {
+        stopBackgroundGenerationKeepAlive();
     }
 }
 
@@ -20576,6 +20826,7 @@ const PANEL_HTML = `
           <div style="font-weight:700; font-size:0.86em; margin-bottom:2px;">🧠 Какая модель пишет промпты для картинок (например, GLM)</div>
           <small style="display:block; opacity:0.8; margin-bottom:4px;">Чтобы промпты для NovelAI / картинок писала отдельная модель (не та, на которой идёт ролевая):</small>
           <select class="text_pole" id="nnb_img_prompt_src" title="Модель для составления промптов картинок"></select>
+          <label class="checkbox_label" style="font-size:0.82em; margin-top:4px;" title="История чата модели промптов не отправляется никогда: пост, внешность и прошлые кадры уже есть в задании. Пресет (правила, разрешения на откровенные сцены) можно оставить. Для прямого API-ключа не действует: там пресета нет"><input type="checkbox" id="nnb_img_prompt_preset"> 📜 Отправлять модели промптов пресет чата (без истории чата)</label>
           <div id="nnb_img_prompt_api" style="display:none; margin-top:4px;">
             <input type="password" class="text_pole" id="nnb_img_prompt_key" placeholder="Ключ API (от GLM / Zhipu или прокси)" autocomplete="off">
             <input type="text" class="text_pole" id="nnb_img_prompt_model" placeholder="Модель (например: glm-4-plus или glm-4-flash)" style="margin-top:4px;">
@@ -21342,6 +21593,7 @@ const NNB_MODULES = [
     { scope: 'global', key: 'actionPrompts', label: '🎭 Варианты хода героини' },
     { scope: 'global', key: 'events', label: '🎉 Праздники' },
     { scope: 'global', key: 'autoAppearance', label: '🧬 Автозаполнение внешности героев для картинок' },
+    { scope: 'global', key: 'appearanceGuard', label: '🛡 Страж внешности в кадрах (подставляет запомненные внешность и одежду героев)' },
     { scope: 'global', key: 'comicCaptionsRu', label: '🇷🇺 Облачка комиксов на русском' },
     { scope: 'global', key: 'tokenSaverMode', label: '💎 Экономия токенов (умный фокус сцены)' },
     { scope: 'global', key: 'showToasts', label: '🔔 Всплывающие уведомления' },
@@ -21356,7 +21608,7 @@ function nnbRenderModules() {
     for (const m of NNB_MODULES) {
         const holder = m.scope === 'chat' ? st?.direction : s;
         if (!holder) continue;
-        const on = m.scope === 'global' && ['autoThink', 'tokenSaverMode', 'autoAppearance', 'mesButtons'].includes(m.key) ? holder[m.key] !== false : !!holder[m.key];
+        const on = m.scope === 'global' && ['autoThink', 'tokenSaverMode', 'autoAppearance', 'appearanceGuard', 'mesButtons'].includes(m.key) ? holder[m.key] !== false : !!holder[m.key];
         const row = $(`<label class="checkbox_label" style="margin:2px 0; font-size:0.86em;"><input type="checkbox"> ${escapeHtml(m.label)}${m.scope === 'chat' ? ' <small style="opacity:.6">(этот чат)</small>' : ''}</label>`);
         row.find('input').prop('checked', on).on('change', async function () {
             holder[m.key] = $(this).prop('checked');
@@ -25047,6 +25299,12 @@ function placeMesButtons() {
                         downloadAllManhwaPagesSequentially(mId, sceneMeta, !!sceneMeta.showCleanUnlettered);
                     });
                     topChapterBar.append(dlScrollBtn, dlAllBtn);
+                    if (hist.length > 1) {
+                        topChapterBar.append($('<div class="menu_button" style="padding:5px 9px; font-size:0.78em; margin:0;" title="Выбрать галочками несколько страниц и перерисовать их"><i class="fa-solid fa-list-check"></i> 🔄 Перерисовать несколько</div>').on('click', async e => {
+                            e.stopPropagation();
+                            await nnbRerollSelectedManhwaPages(mId, sceneMeta);
+                        }));
+                    }
                     if (hasAnyCleanInStack) {
                         const toggleAllCleanBtn = $('<div class="menu_button" style="padding:5px 9px; font-size:0.78em; margin:0; font-weight:600;" title="Переключить все страницы главы между версией с облачками текста и чистыми картинками без текста"></div>');
                         const syncAllCleanBtn = () => {
@@ -25887,6 +26145,8 @@ jQuery(async () => {
         if (chatEl) new MutationObserver(placeMesButtonsSoon).observe(chatEl, { childList: true });
     } catch (e) { /* ignore */ }
     bind('nnb_ward_img', 'wardrobeImages', 'checkbox');
+    $('#nnb_img_prompt_preset').prop('checked', nnbImgPromptWantsPreset()).on('change', function () { settings().imgPromptUsePreset = $(this).prop('checked'); saveSettings(); });
+    $('#nnb_img_prompt_src').on('change.nnbpreset', () => { if (typeof settings().imgPromptUsePreset !== 'boolean') $('#nnb_img_prompt_preset').prop('checked', nnbImgPromptWantsPreset()); });
     bind('nnb_img_ref', 'imageRef', 'checkbox');
     bind('nnb_accents', 'accents', 'checkbox');
     bind('nnb_action_prompts', 'actionPrompts', 'checkbox');
