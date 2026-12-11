@@ -9677,6 +9677,9 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         cameraInstruction = `IMPORTANT — FIRST-PERSON VIEW (POV HANDS): the frame through the eyes of ${names.user} (pov, first-person view). Do NOT describe the head, face or back of ${names.user}. The frame shows the companion (or all NPCs present) in a natural pose from the scene, and the hand of ${names.user} (pov hands) if there is a touch in the scene. Do NOT put ${names.user} herself into CAST.`;
     } else if (isPov) {
         cameraInstruction = `IMPORTANT — VIEW FROM OPPOSITE (THROUGH THE HEROINE'S EYES): show the companion (or all characters present) the way ${names.user} sees them in this scene, in a natural pose from the post. Do NOT describe ${names.user} herself in the frame and don't include her in CAST.`;
+    } else if (comicOpts && comicOpts.enabled && comicOpts.stripMode) {
+        // Манхва: правило «все участники в одном кадре» спорит с правилом «1–2 героя на кадр»
+        cameraInstruction = 'COMIC PAGE CAMERA: everyone who takes part in the scene should appear somewhere on the page, but each PANEL shows only the 1–2 characters of its own moment.';
     } else {
         cameraInstruction = `IMPORTANT — A CINEMATIC SIDE SHOT (ALL PARTICIPANTS OF THE SCENE, DON'T LOSE THE NPCs!):\n1) Check the message text and context carefully: WHO EXACTLY is in this scene right now.\n2) It is STRICTLY FORBIDDEN to leave only ${names.user} and ${names.char} by habit if other characters are also present (a friend, colleague, shop assistant, relative or any NPC)! And vice versa: if ${names.char} is not in this scene (e.g. ${names.user} only talks to a friend/NPC), do NOT write ${names.char} into CAST and do NOT draw him!\n3) If the scene has 3 or more people (e.g. ${names.user}, ${names.char} and more NPCs), list them ALL in CAST and start the SCENE description with the exact number of people in the frame (e.g.: \"Group of 3 people in the scene: 1) [Name + appearance + pose], 2) [Name + appearance + pose], 3) [Name + appearance + pose]...\"), so the artist draws every one of them and loses nobody!\n4) The characters look AT EACH OTHER or at what they are doing, NOT into the camera / NOT at the viewer!`;
     }
@@ -9706,10 +9709,12 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room`,
         ...(comicOpts && comicOpts.enabled && comicOpts.stripMode
             ? [
+                ...nnbPanelFormatLines(comicOpts, [
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two — add at the end: || CHAR1: tags of the 1st || CHAR2: tags of the 2nd)',
                 'PANEL2: START STRICTLY WITH ONE OF 4 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: 1girl/1boy, solo, hand focus — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: 1girl/1boy, solo, close-up, upper body, jawline, chin, collarbone — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters). An intimate 18+ moment is not a type — write it as a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: 1girl, solo, close-up, portrait, upper body OR 1boy, solo, close-up, portrait, upper body — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
+                ]),
             ]
             : [
                 'SCENE: the overall scene prompt in English on one line (number of characters 1boy/1girl or 2boys/2girls, angle, interaction, looks and clothes of each, surroundings and light — in short Danbooru tags)',
@@ -10557,6 +10562,21 @@ function nnbFrameOrientForRect(rect, isNai) {
     if (a > 0.85) return 'square';
     return 'portrait';
 }
+// Строки формата PANEL1..N: при раскладке строка кадра описывает форму его ячейки (вместо общей роли кадра)
+function nnbPanelFormatLines(comicOpts, defaults) {
+    const n = Number(comicOpts?.framesPerPage) === 4 ? 4 : 3;
+    const layout = nnbFindPageLayout(comicOpts?.pageLayoutId, n);
+    if (!layout) return defaults;
+    const px = nnbStitchRectsPx(layout.rects, n);
+    return defaults.map((line, i) => {
+        const sh = px[i] ? nnbPanelShape(px[i]) : 'normal';
+        const k = i + 1;
+        if (sh === 'strip') return `PANEL${k}: full English prompt of frame ${k} — it fills a THIN WIDE STRIP: an extreme close-up of ONE detail of this moment (eyes, lips, hands or an object), no full figures, no second person`;
+        if (sh === 'tall') return `PANEL${k}: full English prompt of frame ${k} — it fills a TALL NARROW panel: ONE character of this moment, solo, full body from head to toe (standing or sitting), looks + clothes + surroundings`;
+        if (sh === 'wide') return `PANEL${k}: full English prompt of frame ${k} — it fills a WIDE panel: wide shot of the place with the 1–2 characters of this moment, looks + clothes (if two — add at the end: || CHAR1: tags of the 1st || CHAR2: tags of the 2nd)`;
+        return line;
+    });
+}
 // Подсказка текстовой модели: какой кадр в какую ячейку попадёт
 function nnbLayoutPanelNotes(layout, n) {
     if (!layout || layout.rects.length !== n) return '';
@@ -10568,7 +10588,7 @@ function nnbLayoutPanelNotes(layout, n) {
         if (sh === 'wide') return `PANEL${i + 1} goes into a wide panel: a wide shot with the place and the characters`;
         return '';
     }).filter(Boolean);
-    return notes.length ? `\n📐 PAGE LAYOUT (frames keep their order): ${notes.join('; ')}.` : '';
+    return notes.length ? `\n📐 PAGE LAYOUT (frames keep their order; for these frames this overrides the frame roles above): ${notes.join('; ')}.` : '';
 }
 // Находит кадры на готовой странице по промежуткам между ними (ровные белые или чёрные полосы). Прямоугольники в пикселях холста
 function nnbDetectPagePanels(ctx2d, W, H) {
@@ -10661,17 +10681,39 @@ function nnbPageLayoutRects(ctx2d, W, H, layoutRects) {
     try { logImageDiag(`Реплики: кадров найдено на картинке ${found.length}, совпало с раскладкой ${matched} из ${tpl.length}`); } catch (e) { /* ignore */ }
     return out;
 }
+// Имя героя латиницей так, как его пишет модель в тегах: Аня → Anya, Кайлар → Kailar/Kaylar, Сугуру → Suguru
+function nnbNameLatinRe(name) {
+    const map = { а: 'a', б: 'b', в: '[vw]', г: 'g', д: 'd', е: '(?:e|ye)', ё: '(?:yo|e|io)', ж: '(?:zh|j)', з: 'z', и: '[iy]', й: '[iy]?', к: '(?:k|c)', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: '(?:u|oo)', ф: '(?:f|ph)', х: '(?:kh|h)', ц: '(?:ts|c)', ч: '(?:ch|tch)', ш: 'sh', щ: '(?:shch|sch)', ъ: '', ы: '[yi]', ь: '', э: 'e', ю: '(?:yu|iu|u)', я: '(?:ya|ia|a)' };
+    const first = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+    if (first.length < 3) return null; // «Ян» → «an» совпало бы с обычным словом
+    const body = /[а-яё]/.test(first)
+        ? [...first].map(ch => map[ch] ?? ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
+        : first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?:^|[^a-zа-яё])(?:${body}|${first.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})(?:'s)?(?=$|[^a-zа-яё])`, 'i');
+}
+function nnbHeroNamedIn(h, text) {
+    const re = nnbNameLatinRe(h?.name);
+    return !!(re && re.test(String(text || '')));
+}
 function nnbMatchHero(pageCast, text, gender, speakerHint = '') {
     const pool = (pageCast || []).filter(h => !gender || !h.gender || h.gender === gender);
     if (!pool.length) return null;
+    // Имя героя прямо в тексте кадра («1girl, Anya, …») надёжнее любых догадок по полу и приметам
+    const named = (pageCast || []).filter(h => nnbHeroNamedIn(h, text));
+    if (named.length) {
+        const inPool = named.filter(h => pool.includes(h));
+        return inPool.length === 1 ? inPool[0] : null; // назван кто-то другой (уже занят или другого пола) — не подставляем чужую внешность
+    }
     if (speakerHint) {
         const sp = String(speakerHint).toLowerCase().replace(/ё/g, 'е');
         const bySp = pool.find(h => { const hn = String(h.name).toLowerCase().replace(/ё/g, 'е'); return hn === sp || (sp.length >= 3 && (hn.includes(sp) || sp.includes(hn))); });
         if (bySp) return bySp;
     }
     const strict = pool.filter(h => h.gender === gender);
+    // Пол кого-то из героев неизвестен — «единственная девушка» может оказаться не той: тогда только по приметам
+    const unknownGender = pool.some(h => !h.gender);
     const cand = strict.length ? strict : pool;
-    if (cand.length === 1) return cand[0];
+    if (cand.length === 1 && !(unknownGender && pool.length > 1)) return cand[0];
     // сравниваем только приметы внешности кадра (волосы, глаза, уши…), не цвета одежды
     const tf = nnbFeatWords(String(text || '').split(/\s*,\s*/).filter(x => NNB_IDENT_RE.test(x) && !nnbClothCat(x)).join(', '));
     const lowText = String(text || '').toLowerCase();
