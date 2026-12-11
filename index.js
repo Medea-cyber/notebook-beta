@@ -10081,8 +10081,8 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
         const framesAndLinesRow = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; margin-bottom:8px; font-size:0.84em;"></div>');
         const framesCol = $('<div><div style="opacity:0.85; margin-bottom:2px;">Фреймов на одной странице:</div></div>');
         const framesSel = $('<select class="text_pole" style="width:100%; margin:0; font-size:0.95em; padding:3px 8px;"></select>');
-        framesSel.append('<option value="3">3 фрейма (1 сверху + 2 снизу)</option>');
-        framesSel.append('<option value="4">4 фрейма (манхва: 1 + 2 + 1)</option>');
+        framesSel.append('<option value="3">3 фрейма на странице</option>');
+        framesSel.append('<option value="4">4 фрейма на странице</option>');
         framesSel.val(String(settings().comicFramesPerPage || 3));
         framesSel.on('change', function () {
             settings().comicFramesPerPage = Number($(this).val()) === 4 ? 4 : 3;
