@@ -52,3 +52,9 @@ setTimeout(() => {
 setTimeout(() => {
   console.log('RE:', String(nnbNameLatinRe('Болотница')), !!nnbCastLooksFor(st, 'Болотница'), !!nnbLooksCard(st, 'Болотница'));
 }, 1900);
+setTimeout(async () => {
+  const r = await nnbPreparePageCast(st, 16, { chunkText: chat[16].mes.replace(/\n/g, ' ') }, ['Марен Дикая', 'Брамм'], '');
+  const o = cleanSingleComicPanelPrompt('[EXPLICIT] nsfw, explicit, cunnilingus, oral sex, pussy, one leg over shoulder, male hands gripping female thighs, close-up, extreme close-up, head out of frame, cropped, campfire light', 1, '');
+  console.log('ORAL1:', o);
+  console.log('ORAL2:', nnbEnforcePageCastOnFrame(o, [], r.reg, [], st, false).desc);
+}, 2100);

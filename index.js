@@ -9991,10 +9991,11 @@ function nnbNsfwExplicitCloseup(rawPrompt) {
     p = p.replace(/\b(groin|crotch|genitals?|penis|pussy|breasts?|ass|butt|thighs?) focus\b/gi, '$1')
         .replace(/\b(?:no humans|object focus|still life|disembodied[a-z ]*|portrait|upper body|face focus|looking at viewer|cowboy shot|full body|medium shot|wide shot|pelvic focus|focus on [^,]+)\b\s*,?/gi, '');
     const low = p.toLowerCase();
-    const hasBoy = /\b(1boy|[2-6]boys|male)\b/.test(low);
-    const hasGirl = /\b(1girl|[2-6]girls|female)\b/.test(low);
-    const needBoy = /\b(penis|erection|testicles|fellatio|blowjob|handjob|ejaculation|cum)\b/.test(low);
-    const needGirl = /\b(pussy|vagina|clitoris|labia|vaginal|cunnilingus)\b/.test(low);
+    // «male hands» / «female thighs» — не счёт героев: NovelAI нужны 1boy/1girl
+    const hasBoy = /\b(1boy|[2-6]boys)\b/.test(low);
+    const hasGirl = /\b(1girl|[2-6]girls)\b/.test(low);
+    const needBoy = /\b(penis|erection|testicles|fellatio|blowjob|handjob|ejaculation|cum|male)\b/.test(low);
+    const needGirl = /\b(pussy|vagina|clitoris|labia|vaginal|cunnilingus|female)\b/.test(low);
     const pair = /\b(hetero|vaginal|penetration|sex|missionary|cowgirl position|doggystyle)\b/.test(low);
     const add = [];
     if (!hasBoy && (needBoy || (pair && !/\byuri\b/.test(low)))) add.push('1boy');
@@ -10004,6 +10005,12 @@ function nnbNsfwExplicitCloseup(rawPrompt) {
     if (boy && girl && !/\bhetero\b/.test(low)) add.push('hetero');
     const framing = ['close-up', 'uncensored']; // без «uncensored» NovelAI прячет или размывает гениталии
     if (!oral) framing.push('lower body', 'head out of frame');
+    else {
+        // оральный: голова того, кто ласкает, должна быть в кадре (иначе остаются одни руки); лицо второго — за кадром
+        p = p.replace(/\b(?:head out of frame|face out of frame|cropped head|headless)\b\s*,?/gi, '');
+        if (/\bcunnilingus|licking pussy\b/i.test(low0)) framing.push('head between thighs', 'licking', 'tongue');
+        else framing.push('penis in mouth', 'lower face');
+    }
     const body = p.replace(/\b(?:nsfw|explicit)\b\s*,?/gi, '');
     const have = new Set(body.split(/\s*,\s*/).map(x => x.trim().toLowerCase()));
     p = ['nsfw', 'explicit', ...add, ...framing.filter(x => !have.has(x)), body].join(', ');
@@ -10056,7 +10063,7 @@ async function nnbTranslateQuotesRu(quotes) {
 function isDetailOrMacroPanelPrompt(rawPrompt) {
     const p = String(rawPrompt || '').toLowerCase();
     if (!p) return false;
-    if (nnbIsNsfwActPrompt(p)) return /\bhead out of frame\b/.test(p) && /\bclose-up\b/.test(p); // интим — кадр с людьми и слотами, кроме откровенного крупного плана без голов
+    if (nnbIsNsfwActPrompt(p)) return /\bclose-up\b/.test(p) && (/\bhead out of frame\b/.test(p) || /\b(head between thighs|penis in mouth)\b/.test(p)); // интим — кадр с людьми и слотами, кроме откровенного крупного плана без голов
     // Кадр с людьми в среднем/общем плане («2girls, medium shot, car interior, windshield…») — НЕ деталь, даже если в нём упомянут предмет.
     // Деталью его делают только явные пометки: hand focus, head out of frame, close-up, no humans и т.п.
     const hasPeopleCount = /\b([2-6](?:boys|girls)|multiple (?:boys|girls)|1boy\b[^|]*\b1girl|1girl\b[^|]*\b1boy)\b/.test(p);
@@ -10839,7 +10846,8 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         return { desc: nnbStripCharacterDescFromBase(d, slots), caps: slots };
     }
     // Откровенный крупный план (голова за кадром): лица и волосы не дописываем, только тело — кожа, татуировки, хвосты обоих
-    if (headless && nnbIsNsfwActPrompt(d)) {
+    const oralGiver = /\b(cunnilingus|licking pussy)\b/i.test(d) ? 'boy' : /\b(fellatio|blowjob|deepthroat|irrumatio|licking penis|penis in mouth)\b/i.test(d) ? 'girl' : '';
+    if ((headless || (oralGiver && /\bexplicit\b/i.test(d) && /\bclose-up\b/i.test(d))) && nnbIsNsfwActPrompt(d)) {
         const low = d.toLowerCase();
         const add = [];
         const who = [];
@@ -10853,6 +10861,9 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             used.add(h);
             who.push(h.name);
             (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|cheeks?|nose|lips|head|temple|forehead|scalp|nape|collarbone|neck|throat|chest|shoulders?|back|covering|covered|hands?|forearms?|arms?|fingers?|wrists?|knuckles?|palms?)\b/i.test(t)))
+                .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
+            // оральный: у того, кто ласкает, в кадре макушка — цвет волос и уши, чтобы это был именно он
+            if (g === oralGiver) (h.ident || []).filter(t => (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears)\b/i.test(t)) && !/\b(eyes?|eyebrows?|eyelashes)\b/i.test(t))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
         if (add.length) {
