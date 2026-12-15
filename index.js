@@ -13144,6 +13144,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 images,
                 extraNeg,
                 charCaptions,
+                // «Перерисовать по тому же промпту»: свои негативы героев (POV глазами героини сверху) тоже берём из сохранённой сцены
+                charNegs: Array.isArray(reuseMeta?.charNegs) ? [...reuseMeta.charNegs] : undefined,
                 note: images.length
                     ? [
                         who.length ? `The attached pictures are character references, in this order: ${who.map((n, i) => `${i + 1}) ${n}`).join(', ')}. ${styleInstruction}` : '',
@@ -13541,6 +13543,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             extraNeg,
             cast,
             charCaptions,
+            charNegs: Array.isArray(refs?.charNegs) ? refs.charNegs : undefined,
             camMode,
             prompt,
             pov: isPov,
