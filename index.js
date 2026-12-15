@@ -9462,7 +9462,8 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         (comicOpts && comicOpts.enabled && comicOpts.linesMode !== 'off')
             ? ('QUOTE1: SPEECH | Speaker\'s name | the full line spoken aloud up to the full stop (OR THOUGHT | Name | inner thought OR NARRATION | a full narration sentence WITHOUT a name!)\nQUOTE2: SPEECH | Name | line (OR THOUGHT | Name | thought OR NARRATION | description of an action/detail WITHOUT a name!)\nQUOTE3: SPEECH | Name | line (OR THOUGHT | Name | thought OR NARRATION | description WITHOUT a name!)' + (Number(comicOpts.framesPerPage) === 4 ? '\nQUOTE4: SPEECH | Name | line (OR THOUGHT | Name | thought OR NARRATION | description WITHOUT a name!)' : ''))
             : '',
-        (comicOpts && comicOpts.enabled) ? 'IMPORTANT: in comic mode be sure to output all the requested lines above (PANEL1, PANEL2, PANEL3 must show 3 DIFFERENT moments and angles; don\'t duplicate the same pose)!' : '',
+        (comicOpts && comicOpts.enabled && !comicOpts.stripMode) ? 'IMPORTANT: this is ONE picture of a whole comic page — do NOT write PANEL1/PANEL2/PANEL3 lines. Put the whole storyboard into the single SCENE line: first the layout tags, then panel by panel (panel 1: …, panel 2: …, panel 3: …), and the place, time and light once at the end.' : '',
+        (comicOpts && comicOpts.enabled && comicOpts.stripMode) ? 'IMPORTANT: in comic mode be sure to output all the requested lines above (PANEL1, PANEL2, PANEL3 must show 3 DIFFERENT moments and angles; don\'t duplicate the same pose)!' : '',
         ']',
     ].filter(Boolean).join('\n\n');
 }
@@ -9944,6 +9945,19 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
         `).on('click', () => finish(buildComicPayload('full_post')));
 
         comicBtns.append(singleComicBtn);
+        // 🗞 Проба: весь пост одним листом NovelAI (одна картинка, панели и композицию рисует сам NovelAI: фигуры могут выходить за рамку, но герои и одежда держатся хуже)
+        if (settings().imageSource === 'novelai') {
+            const oneSheetBtn = $(`
+                <div class="menu_button" style="margin:0; padding:7px 12px; display:flex; align-items:center; justify-content:center; gap:8px; font-weight:600; font-size:0.92em;" title="Одна картинка NovelAI с панелями внутри (1 запрос). Композиция свободнее: фигуры выходят за рамку, косые панели. Зато герои, одежда и откровенные кадры держатся хуже, чем в склейке.">
+                    <i class="fa-solid fa-newspaper"></i> 🗞 Весь пост одним листом (NovelAI рисует сам, проба)
+                </div>
+            `).on('click', () => {
+                const pl = buildComicPayload('full_post');
+                pl.comicOpts = { ...pl.comicOpts, stripMode: false, fullPost: true, chunkIndex: 0, chunkTotal: 1, chunkText: '' };
+                finish(pl);
+            });
+            comicBtns.append(oneSheetBtn);
+        }
         comicBox.append(comicBtns);
         el.append(comicBox);
         openPopup(el).then(() => {
@@ -22621,7 +22635,7 @@ function applyChatTurboOptimization() {
             if (!placeholder) {
                 placeholder = document.createElement('div');
                 placeholder.className = 'nnb-hibernated-img-bar menu_button';
-                placeholder.style.cssText = 'margin:8px 0 4px 0; padding:8px 12px; width:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:8px; font-size:0.86em; border-style:dashed; opacity:0.9;';
+                placeholder.style.cssText = 'position:relative; z-index:5; margin:8px 0 4px 0; padding:8px 12px; width:100%; box-sizing:border-box; display:flex; align-items:center; justify-content:center; gap:8px; font-size:0.86em; border-style:dashed; opacity:0.9;';
                 placeholder.innerHTML = '<i class="fa-solid fa-image"></i> <span>🖼 Иллюстрация свёрнута для ускорения Таверны — нажми, чтобы показать кадр</span>';
                 placeholder.addEventListener('click', e => {
                     e.stopPropagation();
