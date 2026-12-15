@@ -12481,6 +12481,17 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 toastr.warning('Модель, которая составляет кадры, отказалась от этой сцены (даже без откровенного кадра). Попробуйте другую модель промптов или перерисуйте позже.', '🎬 Сцена', { timeOut: 12000 });
                 return null;
             }
+            // 🗞 Лист одной картинкой: если модель всё же написала отдельные кадры PANEL1..N без SCENE — склеиваем их в одну раскадровку листа (иначе в NovelAI уходит только 1-й кадр)
+            if (isComicMode && comicOpts && !comicOpts.stripMode && raw && !/^[\s>*_#-]*SCENE\s*[:：]/im.test(String(raw))) {
+                const panelHits = answerLines(raw).map(l => l.replace(/^[\s>*_#-]+/, '').match(/^(?:\d+[.)]\s*)?(?:PANEL|FRAME)\s*[_#№]?\s*(\d+)\s*[:：.)—–-]?\s*(.*)$/i)).filter(m => m && String(m[2] || '').trim());
+                if (panelHits.length >= 2) {
+                    const cStyleOne = getComicStyleById(comicOpts.styleId);
+                    const panelsText = panelHits.map(m => `panel ${m[1]}: ${String(m[2]).split(/\s*\|\|\s*CHAR/i)[0].replace(/\[(?:OBJECT|HANDS|DETAIL|REACTION|EXPLICIT)\]\s*/gi, '').trim()}`).join('; ');
+                    const sceneOne = `${cStyleOne?.naiTags || 'comic, multi-panel, panel layout'}, ${panelHits.length} panels, ${panelsText}`;
+                    raw = answerLines(raw).filter(l => !/^(?:\d+[.)]\s*)?(?:PANEL|FRAME)\s*[_#№]?\s*\d/i.test(l.replace(/^[\s>*_#-]+/, ''))).join('\n') + `\nSCENE: ${sceneOne}`;
+                    logImageDiag(`🗞 Лист одной картинкой: модель написала ${panelHits.length} отдельных кадра — склеены в одну раскадровку SCENE`, sceneOne.slice(0, 500));
+                }
+            }
             logImageDiag('Ответ модели промптов получен', raw ? String(raw).slice(0, 500) : '(пусто)');
             // Поддержка ответа в формате <nai_imagen> (если пользователь вставил промпт из ext-blocks-custom) и многострочного SCENE:
             const rawCleaned = cleanAnswer(raw || '');
