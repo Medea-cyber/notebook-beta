@@ -24484,4 +24484,3 @@ jQuery(async () => {
     renderWelcomeUsageWidgetSoon();
     scheduleAutoChatImageOptimization();
 });
-window.__nnbLab = { drawViaNovelAi, storeImage }; // TEMP LAB
