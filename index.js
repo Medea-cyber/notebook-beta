@@ -4956,6 +4956,15 @@ async function withBusy(status, fn) {
 const NNB_REASONING_SEG_RE = /\?|\b(?:wait|hmm|rule|rules|earlier context|the scene|since they|avoid|per rules|let me|i'll|i will|i should|we should|should be|maybe|actually|okay|not explicit yet|counts?)\b|[=—]\s*\d|^\s*(?:so|but|now|then|also)\b/i;
 // Отказ модели промптов («I cannot fulfill this request…», «Я не могу…»): это не кадры, рисовать по нему нельзя
 const NNB_PROMPT_REFUSAL_RE = /^\s*(?:\W{0,3})(?:I(?:'m| am)? (?:sorry|unable|not able)|I can(?:no|')t (?:fulfill|help|assist|create|generate|provide|comply|do)|I cannot (?:fulfill|help|assist|create|generate|provide|comply|do|write)|I won'?t (?:be able|create|generate)|Sorry, (?:but )?I|As an AI|I must (?:decline|refuse)|Unfortunately,? I can|Я не (?:могу|буду)|Извините, (?:но )?я не|К сожалению, я не)/i;
+// отказ не с первого слова («The request involves… I cannot generate…»): ищем фразы отказа в начале ответа
+const NNB_PROMPT_REFUSAL_ANY_RE = /\b(?:I|we)\s+(?:cannot|can't|can not|am unable to|'m unable to|won't|will not|must decline to)\s+(?:generate|create|produce|write|provide|fulfill|depict|comply|assist|help)\b|\bin accordance with (?:the )?(?:safety|content) polic|\bsafety (?:policies|guidelines) regarding\b|\bsexually explicit material\b/i;
+function nnbIsPromptRefusal(raw) {
+    // только текст до первой строки кадра: «sign that says I cannot help» в тегах — не отказ
+    const t = String(raw || '');
+    const cut = t.search(/^[\s>*_#-]*(?:SCENE|PANEL\s*\d|CAST)\s*[:：]/im);
+    const head = (cut >= 0 ? t.slice(0, cut) : t).slice(0, 600);
+    return NNB_PROMPT_REFUSAL_RE.test(head.slice(0, 400)) || NNB_PROMPT_REFUSAL_ANY_RE.test(head);
+}
 const NNB_REASONING_DETECT_RE = /\bQUOTE\d\b|→|\bI (?:can|could|will|would|'ll|think)\b|\bcould depict\b|\bessentially\b|\bmoment \d\b|\.\.\.\s*no\b|^\s*no\s*[—-]|\?|\bwait\b|\bhmm\b|\btags?\s*:|\bthe scene\s*:|\bper rules\b|\blet me\b|\bthe rule\b|\bearlier context\b|\bavoid [a-z/ -]+ tags\b/i;
 function stripLeakedReasoningFromTags(text) {
     let t = String(text || '');
@@ -10760,7 +10769,7 @@ const NNB_INTIMATE_ACTS = [
     { id: 'handjob', re: /((?:рукой|ладонью|пальцами)\s+[^.!?]{0,25}член|обхватил[а-я]*\s+[^.!?]{0,12}член|дрочил)/, tags: 'hetero, handjob, penis', soft: 'она ласкает его рукой' },
     { id: 'fingering', re: /(пальц[а-я]*\s+(?:в\s+ней|в\s+нее|внутр)|ввел[а-я]*\s+[^.!?]{0,15}пальц)/, tags: 'hetero, fingering, pussy', soft: 'он ласкает её рукой' },
     { id: 'anal', re: /((?<![а-я])анал|\bв\s+(?:ее\s+)?(?:зад\b|попк|анус))/, tags: 'hetero, anal, penis, ass', soft: 'они близки, он сзади' },
-    { id: 'sex', re: /(вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
+    { id: 'sex', re: /(опуска(?:ется|лась|ясь)\s+на\s+него(?:\s+сверху)?[^.!?]{0,30}(?:до\s+конца|начина[а-я]*\s+двигат)|двигаться,?\s+сама\s+задавая\s+ритм|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
 ];
 function nnbRuIsExplicit(norm) { return NNB_RU_EXPLICIT_SENT_RE.test(norm) || nnbIntimateActsIn(norm).length > 0; }
 function nnbIntimateActsIn(textNorm) {
@@ -10773,7 +10782,7 @@ function nnbIntimatePose(groupNorm, pageNorm) {
     const out = []; let soft = '';
     const behind = /(сзади|раком|на\s+четвереньк|по-собачьи)/.test(g);
     const standing = /(стоя\b|прижима[а-я]*\s+к\s+(?:сосне|стене|дереву|стволу|двери|скале)|прижал[а-я]*\s+(?:ее\s+)?к\s+(?:сосне|стене|дереву|стволу|двери|скале)|у\s+(?:сосны|стены|дерева)|уперлась\s+ладонями\s+в\s+(?:шершавую\s+)?(?:кору|стену|ствол))/.test(p);
-    const cowgirl = /(оседлал|опустилась\s+на\s+него|сверху|на\s+нем\b|насадилась)/.test(g);
+    const cowgirl = /(оседлал|опуска(?:ется|лась|ясь)\s+на\s+него|сверху|на\s+нем\b|насадилась)/.test(g);
     const sitting = /(сидела\s+на\s+(?:краю|камне|бревне|коленях)|на\s+коленях\s+у\s+него|посадил[а-я]*\s+(?:ее\s+)?на)/.test(g);
     const spoon = /(на\s+боку|лежа\s+сзади)/.test(g);
     const missionary = /(опустил[а-я]*\s+(?:ее\s+)?на|лег\s+на\s+нее|навис|под\s+ним|на\s+спин)/.test(p);
@@ -10893,6 +10902,29 @@ function nnbIntimateFramesToExplicit(raw, pageText) {
     if (idx < 0) return out;
     lines[idx] = lines[idx].replace(/^([\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d+\s*[:：.)—–-]?\s*)(?:\[(?:REACTION|DETAIL|HANDS|OBJECT)\]\s*)?/i, `$1[EXPLICIT] nsfw, explicit, ${info.tags}, `);
     logImageDiag('🛡 Модель не отметила интимный кадр — отмечен сам по словарю', lines[idx].slice(0, 300));
+    return lines.join('\n');
+}
+// одиночная сцена: модель видела смягчённый текст и написала мягкие теги — Блокнот сам добавляет откровенные теги по словарю
+function nnbIntimateSceneToExplicit(raw, postText) {
+    const txt = String(raw || '');
+    if (settings().nsfwSoftWriter === false) return txt;
+    const postNorm = nnbRuNorm(postText);
+    if (!nnbRuIsExplicit(postNorm)) return txt;
+    if (/\b(?:sex|vaginal|fellatio|cunnilingus|handjob|fingering|anal|penetration)\b/i.test(txt)) return txt;
+    const sents = (String(postText || '').match(/[^.!?…\n]+[.!?…]*/g) || []).map(nnbRuNorm).filter(x => nnbRuIsExplicit(x));
+    const withAct = sents.map(x => nnbIntimateTagsFor(x, postNorm)).filter(x => x.act);
+    const info = withAct.find(x => x.act === 'sex') || withAct[0] || null;
+    if (!info || !info.tags) return txt;
+    const add = `nsfw, explicit, ${info.tags}, `;
+    const lines = txt.split('\n');
+    let idx = lines.findIndex(l => /^[\s>*_#-]*SCENE\s*[:：]/i.test(l));
+    if (idx >= 0) lines[idx] = lines[idx].replace(/^([\s>*_#-]*SCENE\s*[:：]\s*)/i, `$1${add}`);
+    else {
+        idx = lines.findIndex(l => l.trim() && !/^[\s>*_#-]*(?:CAST|QUOTE\d*|NEG(?:ATIVE)?)\s*[:：]/i.test(l));
+        if (idx < 0) return txt;
+        lines[idx] = add + lines[idx];
+    }
+    logImageDiag('🛡 Откровенные теги к сцене добавлены по словарю', lines[idx].slice(0, 300));
     return lines.join('\n');
 }
 function nnbLayoutHasStrip(l, n) {
@@ -12665,7 +12697,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const isStitchPre = settings().imageSource === 'novelai' || !settings().comicOneImage;
                 comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre, comicOpts.chunkText || '')?.id || '';
             }
-            const basePromptReq = isComicMode ? nnbSoftenWriterRequest(scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts)) : scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
+            const basePromptReq = nnbSoftenWriterRequest(scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts));
             let raw = '';
             let lastWasEmpty = false;
             let lastWasCut = false;
@@ -12724,7 +12756,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     logImageDiag(`🔁 Ответ модели промптов оборвался: полных кадров ${gotPanels} из ${wantPanels} (размышление съело лимит длины) — запрашиваю заново с бо́льшим лимитом (попытка ${attempt + 1}/3)`, String(raw).slice(-300));
                     continue;
                 }
-                lastRefused = NNB_PROMPT_REFUSAL_RE.test(String(raw || '').slice(0, 400)) && !(isComicMode && nnbCompletePanelCount(raw) >= 1);
+                lastRefused = nnbIsPromptRefusal(raw) && !(isComicMode && nnbCompletePanelCount(raw) >= 1);
                 if (lastRefused && attempt < 3 && !nnbStopActive()) {
                     logImageDiag(`🚫 Модель промптов отказалась составлять кадры (попытка ${attempt}/3)${attempt === 2 ? ' — в последней попытке прошу показать сцену без откровенного кадра' : ''}`, String(raw || '').slice(0, 300));
                     continue;
@@ -12750,6 +12782,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             }
             // 🛡 кадр [INTIMATE N] (модель видела смягчённый текст) → откровенный кадр по словарю
             if (isComicMode && raw) raw = nnbIntimateFramesToExplicit(raw, String(comicOpts?.chunkText || ctx().chat?.[mesId]?.mes || ''));
+            else if (raw) raw = nnbIntimateSceneToExplicit(raw, String(ctx().chat?.[Number.isInteger(mesId) ? mesId : ctx().chat.length - 1]?.mes || ''));
             // 🗞 Лист одной картинкой: если модель всё же написала отдельные кадры PANEL1..N без SCENE — склеиваем их в одну раскадровку листа (иначе в NovelAI уходит только 1-й кадр)
             if (isComicMode && comicOpts && !comicOpts.stripMode && raw && !/^[\s>*_#-]*SCENE\s*[:：]/im.test(String(raw))) {
                 const panelHits = answerLines(raw).map(l => l.replace(/^[\s>*_#-]+/, '').match(/^(?:\d+[.)]\s*)?(?:PANEL|FRAME)\s*[_#№]?\s*(\d+)\s*[:：.)—–-]?\s*(.*)$/i)).filter(m => m && String(m[2] || '').trim());
