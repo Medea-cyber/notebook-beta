@@ -9290,15 +9290,27 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
     const t = nnbRuNorm(postText);
     const leads = /(сверху|оседлал|опускается на него|опустилась на него|села на него|садится на него|садится сверху|прижима[а-я]*\s+его\s+запяст|держит\s+его\s+(?:тонкие\s+)?запяст|прижимая\s+его|ошейник\s+на\s+его|на\s+его\s+шее\s+[а-я\s]*ошейник|толкает\s+его\s+на)/.test(t);
     const sexy = /\b(sex|hetero|penis|vaginal|cowgirl|straddling|erection|nsfw)\b/i.test(p);
+    const maleInFrame = /\b1boy\b/i.test(p) && !/\b(?:1girl|2girls)\b/i.test(p);
+    let neg = 'male pov, male hands, hairy arms, 2boys, yaoi';
     if (leads) {
         p = p.replace(/\bboy on top\b\s*,?/gi, '');
+        if (maleInFrame) {
+            // в кадре один он: «cowgirl / girl on top / pussy» NovelAI отдаёт ему и рисует его девушкой — эти теги про зрителя, убираем
+            // платье на нём в этом посте прямо названо — его оставляем, иначе убираем женскую одежду (запомненную с прошлых сцен)
+            const dressInPost = /(плать|юбк|чулк|сарафан|блузк)/.test(t);
+            p = p.replace(dressInPost ? /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?)\b\s*,?\s*/gi : /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?|crossdressing)\b\s*,?\s*/gi, '');
+            add.push('male focus', 'lying on back', 'from above', 'looking up at viewer');
+            neg += `, 1girl, female focus, girl on top, cowgirl position, breasts, pussy, feminine body, futanari${dressInPost ? '' : ', crossdressing, dress'}`;
+            notes.push('в кадре только он: позы «она сверху» убраны из его тегов');
+        }
         if (!hasTag('femdom')) add.push('femdom');
-        if (sexy && !hasTag('girl on top')) add.push('girl on top');
+        if (sexy && !maleInFrame && !hasTag('girl on top')) add.push('girl on top');
         notes.push('ведёт героиня: femdom');
     }
     if (add.length) p = `${p.replace(/\s*,\s*$/, '')}, ${add.join(', ')}`;
     notes.unshift(`глазами героини: ${add.join(', ') || '—'}`);
-    return { prompt: p, neg: 'male pov, male hands, hairy arms, 2boys, yaoi', notes };
+    p = p.replace(/,\s*,/g, ',').replace(/\s*,\s*$/, '');
+    return { prompt: p, neg, notes };
 }
 // Ракурс: одно определение на всех (раньше условие было скопировано в три места)
 function nnbCamIsPov(camMode) { return camMode === 'pov' || camMode === 'pov_hands' || camMode === 'pov_clean' || camMode === true; }
@@ -9414,7 +9426,9 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
         : '';
     const outfitLockSrc = (comicOpts?.chapterOutfitLock && typeof comicOpts.chapterOutfitLock === 'object' && Object.keys(comicOpts.chapterOutfitLock).length)
         ? comicOpts.chapterOutfitLock : nnbHeroOutfitMemory(st);
-    const outfitLockEntries = Object.entries(outfitLockSrc || {}).filter(([, v]) => v).map(([k, v]) => `• ${k}: ${v}`);
+    // одиночная сцена, а в самом посте одежду снимают или меняют («стягивает с него кардиган»): одежду героев берём из текста, не из памяти
+    const singleClothesChange = !comicOpts?.enabled && NNB_CLOTHES_CHANGE_RU_RE.test(String(fullTargetText || ''));
+    const outfitLockEntries = singleClothesChange ? [] : Object.entries(outfitLockSrc || {}).filter(([, v]) => v).map(([k, v]) => `• ${k}: ${v}`);
     const outfitLockLine = outfitLockEntries.length
         ? `\n[🔒 CHAPTER CLOTHES LOCK (fixed since page 1 — keep these clothes STRICTLY 1-to-1 until the text says directly that the character changed):\n${outfitLockEntries.join('\n')}\nIf an item has no colour here, pick it from the post text (or a neutral one) and then write THE SAME colour in every frame.]`
         : `\n[👕 CLOTHES: ALWAYS give every item of clothing a colour (white puffy jacket, light blue hospital gown, dark grey sweater) and repeat it identically in every frame — otherwise NovelAI recolours the item every time.]`;
@@ -11332,9 +11346,9 @@ function nnbOutfitTokens(text) {
 const NNB_CLOTH_WORDS_RU = '(?:одежд|куртк|пальто|плащ|шуб|пуховик|рубашк|рубах|блузк|юбк|брюк|штан|джинс|плать|свитер|кофт|футболк|майк|топ|халат|туфл|ботин|сапог|кед|кроссовк|шлеп|тапоч|шорт|купальн|плавк|бель|лифчик|бюстгальтер|трус|носк|чулк|колготк|шарф|галстук|пиджак|жакет|кардиган|толстовк|худи|форм|костюм|пижам|ночнушк|сорочк|парео|бикини|перчатк|шапк|капюшон)';
 const NNB_CLOTHES_CHANGE_RU_RE = new RegExp(
     // явное переодевание/раздевание само по себе
-    '(?:переодел|переоделась|разделся|разделась|раздевал|обнажен|обнажён|голая|голый|нагишом|без одежды)'
+    '(?:переодел|переоделась|переодева|разделся|разделась|раздевал|раздевает|обнажен|обнажён|голая|голый|нагишом|без одежды)'
     // или глагол + предмет одежды в пределах нескольких слов («сняла куртку», «натянул свитер»)
-    + '|(?:снял|сняла|стянул|сбросил|скинул|сдернул|сдёрнул|спустил|расстегнул|распахнул|надел|натянул|накинул|набросил|облачил|переобул|разул)[а-яё]*(?:\\s+[а-яё]+){0,3}?\\s+' + NNB_CLOTH_WORDS_RU
+    + '|(?:снял|сняла|снима|стянул|стягива|сбросил|сбрасыва|скидыва|сдергива|расстегива|распахива|надева|натягива|накидыва|набрасыва|скинул|сдернул|сдёрнул|спустил|расстегнул|распахнул|надел|натянул|накинул|набросил|облачил|переобул|разул)[а-яё]*(?:\\s+[а-яё]+){0,3}?\\s+' + NNB_CLOTH_WORDS_RU
     // или «в её лавандовом платье», «в чужой рубашке», «в новом костюме»: герой в чужой или новой одежде
     + '|(?:^|[^а-яё])в\\s+(?:её|ее|его|чужом|чужой|чужих|новом|новой|новых)\\s+(?:[а-яё]+\\s+){0,2}' + NNB_CLOTH_WORDS_RU,
     'i');
