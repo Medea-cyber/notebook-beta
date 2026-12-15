@@ -11282,7 +11282,9 @@ function cleanSingleComicPanelPrompt(rawPrompt, panelIdx = 0) {
             p = p.replace(/\b(1boy|1girl|solo)\b\s*,?/gi, '');
             p = `no humans, still life, object focus, ${p}`;
         }
-    } else if (panelIdx === 2 && !/\b(close-up|portrait|upper body)\b/i.test(p)) {
+    } else if (panelIdx === 2 && !/\b(close-up|portrait|upper body)\b/i.test(p)
+        // раскладка дала 3-му кадру широкую или высокую ячейку, и модель написала общий план — не спорим с ним
+        && !/\b(wide shot|medium shot|cowboy shot|full body|establishing shot)\b/i.test(p)) {
         p = `close-up, portrait, upper body, ${p}`;
     }
 
