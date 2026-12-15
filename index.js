@@ -8156,6 +8156,14 @@ function nnbPostClothes(postText, names, st) {
     }
     return out;
 }
+// Убирает прямую речь: «…», “…”, "…" и в строках диалога «— речь, — автор. — речь» — чётные куски после тире
+function nnbStripRuSpeech(text) {
+    return String(text || '').replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ').split('\n').map(line => {
+        if (!/^\s*[—–-]\s/.test(line)) return line;
+        const parts = line.replace(/^\s*[—–-]\s*/, '').split(/\s[—–]\s/);
+        return parts.filter((_, i) => i % 2 === 1).join(' ');
+    }).join('\n');
+}
 function nnbAllHeroNames(st) {
     const out = [];
     const add = n => { const x = String(n || '').trim(); if (x && !out.some(o => o.toLowerCase() === x.toLowerCase())) out.push(x); };
@@ -9407,7 +9415,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
                 'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
                 ...nnbPanelFormatLines(comicOpts, [
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
-                'PANEL2: START STRICTLY WITH ONE OF 4 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures). An intimate 18+ moment is not a type — write it as a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
+                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures). or [EXPLICIT] (18+ only, when the post describes the sex act itself: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
                 ]),
@@ -9936,6 +9944,41 @@ function nnbIsNsfwActPrompt(p) {
     const t = String(p || '').toLowerCase();
     return /\b(nsfw|explicit)\b/.test(t) && NNB_NSFW_ACT_RE.test(t);
 }
+// Модель сама написала крупный план гениталий (не объятия и не лица)
+function nnbIsGenitalCloseup(p) {
+    const t = String(p || '').toLowerCase();
+    const closeFrame = /\b(penetration close-up|sex close-up|intimate close-up|extreme close-up|macro|(?:groin|pelvic|crotch|genitals?|penis|pussy) focus|lower body|between legs|head out of frame|cropped head)\b/.test(t);
+    const genitals = /\b(penis|pussy|vagina|vaginal|penetration|insertion|genitals|clitoris|labia|anus|anal|testicles|cunnilingus|fingering|handjob)\b/.test(t);
+    return closeFrame && genitals;
+}
+// Откровенный крупный план акта: голова за кадром, оба героя по счёту (иначе NovelAI рисует отдельные части тела)
+function nnbNsfwExplicitCloseup(rawPrompt) {
+    let p = String(rawPrompt || '');
+    const low0 = p.toLowerCase();
+    const oral = /\b(fellatio|blowjob|oral|irrumatio|deepthroat|cunnilingus|licking penis|licking pussy)\b/.test(low0);
+    // лица и позы портрета в такой кадр не берём; «no humans / object focus / disembodied» — тем более
+    p = p.replace(/\b(groin|crotch|genitals?|penis|pussy|breasts?|ass|butt|thighs?) focus\b/gi, '$1')
+        .replace(/\b(?:no humans|object focus|still life|disembodied[a-z ]*|portrait|upper body|face focus|looking at viewer|cowboy shot|full body|medium shot|wide shot|pelvic focus|focus on [^,]+)\b\s*,?/gi, '');
+    const low = p.toLowerCase();
+    const hasBoy = /\b(1boy|[2-6]boys|male)\b/.test(low);
+    const hasGirl = /\b(1girl|[2-6]girls|female)\b/.test(low);
+    const needBoy = /\b(penis|erection|testicles|fellatio|blowjob|handjob|ejaculation|cum)\b/.test(low);
+    const needGirl = /\b(pussy|vagina|clitoris|labia|vaginal|cunnilingus)\b/.test(low);
+    const pair = /\b(hetero|vaginal|penetration|sex|missionary|cowgirl position|doggystyle)\b/.test(low);
+    const add = [];
+    if (!hasBoy && (needBoy || (pair && !/\byuri\b/.test(low)))) add.push('1boy');
+    if (!hasGirl && (needGirl || (pair && !/\byaoi\b/.test(low)))) add.push('1girl');
+    const boy = hasBoy || add.includes('1boy');
+    const girl = hasGirl || add.includes('1girl');
+    if (boy && girl && !/\bhetero\b/.test(low)) add.push('hetero');
+    const framing = ['close-up'];
+    if (!oral) framing.push('lower body', 'head out of frame');
+    const body = p.replace(/\b(?:nsfw|explicit)\b\s*,?/gi, '');
+    const have = new Set(body.split(/\s*,\s*/).map(x => x.trim().toLowerCase()));
+    p = ['nsfw', 'explicit', ...add, ...framing.filter(x => !have.has(x)), body].join(', ');
+    if (boy && girl && !/connected bodies/.test(p)) p += ', anatomically correct, connected bodies';
+    return p.replace(/,\s*,+/g, ', ').replace(/^\s*,\s*|\s*,\s*$/g, '').replace(/\s{2,}/g, ' ').trim();
+}
 function nnbNsfwCloseupAsScene(rawPrompt) {
     let p = String(rawPrompt || '');
     if (!nnbIsNsfwActPrompt(p)) return p;
@@ -9982,7 +10025,7 @@ async function nnbTranslateQuotesRu(quotes) {
 function isDetailOrMacroPanelPrompt(rawPrompt) {
     const p = String(rawPrompt || '').toLowerCase();
     if (!p) return false;
-    if (nnbIsNsfwActPrompt(p)) return false; // интим — всегда кадр с людьми и их слотами, не «деталь»
+    if (nnbIsNsfwActPrompt(p)) return /\bhead out of frame\b/.test(p) && /\bclose-up\b/.test(p); // интим — кадр с людьми и слотами, кроме откровенного крупного плана без голов
     // Кадр с людьми в среднем/общем плане («2girls, medium shot, car interior, windshield…») — НЕ деталь, даже если в нём упомянут предмет.
     // Деталью его делают только явные пометки: hand focus, head out of frame, close-up, no humans и т.п.
     const hasPeopleCount = /\b([2-6](?:boys|girls)|multiple (?:boys|girls)|1boy\b[^|]*\b1girl|1girl\b[^|]*\b1boy)\b/.test(p);
@@ -10358,7 +10401,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     // с другим героем того же пола (Ирма получала внешность Марен). Дописываем названных в тексте страницы
     try {
         // прямую речь не считаем: «Брамм бы не одобрил» не значит, что Брамм в кадре
-        const pageTxt0 = String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ').replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ').replace(/(^|\n)\s*[—–]\s[^—–\n]*/g, '$1').trim();
+        const pageTxt0 = nnbStripRuSpeech(String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ')).trim();
         if (Array.isArray(cast) && cast.length && pageTxt0) {
             const inCast = n => cast.some(x => { const c = String(typeof x === 'string' ? x : x?.name || '').toLowerCase().replace(/ё/g, 'е'); const m = String(n).toLowerCase().replace(/ё/g, 'е'); return c === m || (c.length >= 3 && m.length >= 3 && (c.includes(m) || m.includes(c))); });
             const first = n => { const w = String(n).trim().split(/\s+/); return w.length > 1 && w[0].length >= 3 ? w[0] : ''; };
@@ -10726,6 +10769,29 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         });
         return { desc: nnbStripCharacterDescFromBase(d, slots), caps: slots };
     }
+    // Откровенный крупный план (голова за кадром): лица и волосы не дописываем, только тело — кожа, татуировки, хвосты обоих
+    if (headless && nnbIsNsfwActPrompt(d)) {
+        const low = d.toLowerCase();
+        const add = [];
+        const who = [];
+        const used = new Set();
+        for (const g of ['boy', 'girl']) {
+            if (!new RegExp(`\\b1${g}\\b`).test(low)) continue;
+            const free = pageCast.filter(x => !used.has(x));
+            // имя в теге модели бывает неточным («Bram» вместо «Bramm»): тогда единственный герой этого пола
+            const h = nnbMatchHero(free, d, g, '', strangers) || (free.filter(x => x.gender === g).length === 1 ? free.find(x => x.gender === g) : null);
+            if (!h) continue;
+            used.add(h);
+            who.push(h.name);
+            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips)\b/i.test(t)))
+                .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
+        }
+        if (add.length) {
+            d = d.replace(/\s*$/, '') + ', ' + add.join(', ');
+            logImageDiag(`🔞 Откровенный крупный план → ${who.join(' и ')}: дописаны только приметы тела (без лиц)`, add.join(', '));
+        }
+        return { desc: d, caps: [] };
+    }
     const people = nnbFramePeople(d);
     // Крупный план рук с «head out of frame» раньше выходил здесь без примет героя вовсе — и NovelAI дорисовывал чужое тело
     const isHandMacro = /\b(hand focus|hands focus|foot focus|feet focus|close-up of hands?|holding hands close-up)\b/i.test(d);
@@ -11031,13 +11097,18 @@ function cleanSingleComicPanelPrompt(rawPrompt, panelIdx = 0) {
         .replace(/\b(?:sound effects?|sfx|onomatopoeia|speech bubbles?|thought bubbles?|text overlay|floating text|written text|english text|japanese text|korean text|comic text|caption)\b\s*,?/gi, '');
 
     // 1) Жёсткие 4 типа макро-кадра PANEL2 ([OBJECT] / [HANDS] / [DETAIL] / [REACTION])
-    const p2ModeMatch = p.match(/^\[(OBJECT|HANDS|DETAIL|REACTION)\]\s*/i);
+    const p2ModeMatch = p.match(/^\[(OBJECT|HANDS|DETAIL|REACTION|EXPLICIT)\]\s*/i);
     const p2Mode = p2ModeMatch ? p2ModeMatch[1].toUpperCase() : '';
     if (p2ModeMatch) {
         p = p.slice(p2ModeMatch[0].length).trim();
     }
-    // NSFW: даже если модель пометила кадр [DETAIL]/[HANDS] — рисуем сцену двоих близким планом
-    if (nnbIsNsfwActPrompt(p)) return nnbNsfwCloseupAsScene(p).replace(/,\s*,+/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
+    // NSFW: крупный план самого акта ([EXPLICIT] или модель сама поставила крупный план гениталий) — рисуем крупным планом;
+    // остальное интимное, помеченное [DETAIL]/[HANDS], — сценой двоих близким планом
+    if (p2Mode === 'EXPLICIT' && !/\b(nsfw|explicit)\b/i.test(p)) p = `nsfw, explicit, ${p}`;
+    if (nnbIsNsfwActPrompt(p)) {
+        const out = (p2Mode === 'EXPLICIT' || nnbIsGenitalCloseup(p)) ? nnbNsfwExplicitCloseup(p) : nnbNsfwCloseupAsScene(p);
+        return out.replace(/,\s*,+/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
+    }
     if (p2Mode === 'OBJECT') {
         p = p.replace(/\b(?:1girl|1boy|solo|bare hands|male hands|female hands|two hands only|head out of frame|face out of frame|cropped head)\b\s*,?/gi, '')
              .replace(/,\s*,+/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
@@ -11576,7 +11647,7 @@ function parsePanelTextAndCharSlots(rawPanelStr) {
     const raw = String(rawPanelStr || '').trim();
     if (!raw) return { prompt: '', charCaptions: [] };
     // модель иногда отделяет слот запятой или одной чертой («…, CHAR1: …») — считаем это тем же разделителем «||»
-    const segments = raw.replace(/\s*(?:[,;]|\|(?!\|))\s*(?=CHAR\s*\d+\s*[:：])/gi, ' || ').split(/\s*\|\|\s*/);
+    const segments = raw.replace(/\s*(?:[,;]|(?<!\|)\|(?!\|))\s*(?=CHAR\s*\d+\s*[:：])/gi, ' || ').split(/\s*\|\|\s*/).map(x => x.replace(/^[\s|,]+|[\s|,]+$/g, ''));
     const baseParts = [];
     const charCaps = [];
     for (const seg of segments) {
@@ -11775,7 +11846,9 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const isNeckMacro = /\b(neck|collarbone|clavicle|throat|hickey|bruise|bite mark)\b/i.test(cleanDesc);
         const neckAntiDecapNeg = isNeckMacro ? 'headless, decapitated, severed head, severed neck, gore, guro, grotesque, meat, flesh cross-section, eye on neck, face on neck, disembodied, body horror' : '';
         const macroNoStrangersNeg = isHandDetail ? (/\b(hand focus|hands focus|head out of frame)\b/i.test(cleanDesc) && !/\b(lips|mouth|eyes?|face|ear|neck)\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, looking at viewer, ' : '') + 'disembodied limb, floating hand, floating arm, severed hand, multiple girls, multiple boys, crowd, background people, extra person' : '';
-        const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, handAntiMutantNeg, macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
+        const isExplicitClose = nnbIsNsfwActPrompt(cleanDesc);
+        const explicitAntiHorrorNeg = isExplicitClose ? ((/\bhead out of frame\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, ' : '') + 'disembodied penis, floating penis, extra penis, multiple penises, penis on female, deformed genitals, malformed genitals, extra legs, extra arms, fused bodies, merged bodies, mutated, body horror, guro, bad anatomy') : '';
+        const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, explicitAntiHorrorNeg, isExplicitClose ? '' : handAntiMutantNeg, isExplicitClose ? '' : macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
         return { ...(baseRefs || {}), images: [], charCaptions: [], extraNeg: mergedNeg, note: '' };
     }
     const hasGirls = /\b([1-6]girls?|female|woman|girl)\b/i.test(cleanDesc);
@@ -12037,7 +12110,7 @@ function nnbCompletePanelCount(text) {
     const nums = new Set();
     for (const l of lines) {
         const m = l.replace(/^[\s>*_#-]+/, '').match(/^(?:\d+[.)]\s*)?(?:PANEL|FRAME|КАДР|ФРЕЙМ)\s*[_#№]?\s*(\d+)\s*[:：.)—–-]?\s*(.*)$/i);
-        if (m && String(m[2] || '').replace(/\[(?:OBJECT|HANDS|DETAIL|REACTION)\]/gi, '').trim().length >= 25) nums.add(Number(m[1]));
+        if (m && String(m[2] || '').replace(/\[(?:OBJECT|HANDS|DETAIL|REACTION|EXPLICIT)\]/gi, '').trim().length >= 25) nums.add(Number(m[1]));
     }
     return nums.size;
 }
@@ -12727,6 +12800,11 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
                     // Модель дала один слот (второй пустой, «CHAR2: » для чудовища): слоты NovelAI работают от двух, один выкидывался
                     // вместе с внешностью героя (Брамм стал беловолосым незнакомцем). Один слот вливаем в основной текст кадра
+                    // откровенный крупный план — без слотов героев (слоты тянут в кадр лица и целые фигуры)
+                    if ((parsedPanel.charCaptions || []).length && nnbIsNsfwActPrompt(rawFrameDesc) && isDetailOrMacroPanelPrompt(rawFrameDesc)) {
+                        parsedPanel.charCaptions = [];
+                        logImageDiag(`Кадр ${fIdx + 1}: откровенный крупный план — слоты героев не нужны, приметы тела добавлю сама`);
+                    }
                     {
                         const capsNow = (parsedPanel.charCaptions || []).map(c => String(c || '').trim()).filter(c => c.replace(/^[\s,]+|[\s,]+$/g, ''));
                         if (capsNow.length === 1) {
@@ -12775,7 +12853,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const cleanRawFrame = isMonoComic ? enforceMonochromeMangaPrompt(rawFrameDesc, false) : rawFrameDesc;
                 // Кадр-предмет (no humans): теги стиля про лица («expressive faces») заставляют NovelAI рисовать лица на ботинках и чашках
                 const isObjectFrame = /\b(no humans|object focus|still life|scenery)\b/i.test(cleanRawFrame)
-                    || (/\b(hand focus|hands focus)\b/i.test(cleanRawFrame) && /\bhead out of frame\b/i.test(cleanRawFrame)); // и руки: лица в кадре быть не должно
+                    || (/\b(hand focus|hands focus)\b/i.test(cleanRawFrame) && /\bhead out of frame\b/i.test(cleanRawFrame)) // и руки: лица в кадре быть не должно
+                    || (nnbIsNsfwActPrompt(cleanRawFrame) && /\bhead out of frame\b/i.test(cleanRawFrame)); // и откровенный крупный план
                 const frameNaiStyle = isObjectFrame
                     ? String(singleFrameNaiStyle || '').split(/\s*,\s*/).filter(t => t && !/\b(faces?|expressions?|expressive|eyes|character|characters|emotional)\b/i.test(t)).join(', ')
                     : singleFrameNaiStyle;
