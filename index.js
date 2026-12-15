@@ -1643,7 +1643,7 @@ function store() {
             .map(h => ({ image: h.image, title: h.title || '', occasion: h.occasion || '', date: h.date || '' }));
     }
     st.wardrobe.history = st.wardrobe.history.slice(-WARDROBE_HISTORY_KEEP)
-        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '' }));
+        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '', ...(h?.en ? { en: h.en } : {}) }));
     if (!Array.isArray(st.wardrobe.box)) st.wardrobe.box = [];
     if (!Array.isArray(st.wardrobe.closet)) st.wardrobe.closet = [];
     if (!st.wardrobe.nextClosetId) st.wardrobe.nextClosetId = 1;
@@ -5267,7 +5267,7 @@ function pushWardrobeHistory(st, entry) {
     st.wardrobe.history.push(entry);
     st.wardrobe.history = st.wardrobe.history
         .slice(-WARDROBE_HISTORY_KEEP)
-        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '' }));
+        .map(h => ({ title: h?.title || '', occasion: h?.occasion || '', date: h?.date || '', ...(h?.en ? { en: h.en } : {}) }));
 }
 
 // Тихо (без запроса к модели) снимает наряд. Возвращает true, если снял
@@ -5276,7 +5276,7 @@ function nnbAutoRetireStaleOutfit(st) {
     if (!reason) return false;
     const a = st.wardrobe.active;
     const entry = {
-        occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects,
+        occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects, en: a.look.en || '',
         result: `Образ снят автоматически: ${reason}.`,
         others: [], image: a.image || '', date: st.time?.date || '', stimuli: 0, auto: true,
     };
@@ -10842,6 +10842,14 @@ function nnbHeroOutfitMemory(st) {
         const lookEn = String(a.look.en || '').trim() || (/[a-z]{3,}/i.test(a.look.desc || '') && !/[а-яё]/i.test(a.look.desc || '') ? a.look.desc : '');
         const ku = String(userName).toLowerCase().replace(/ё/g, 'е');
         if (lookEn && ku) out[userName] = lookEn;
+    } else if (userName && !a) {
+        // Сцена образа закончилась (итог подведён), а новый не надет: переодеться ей было не во что — рисуем в последнем образе
+        // до конца того же дня, иначе модель каждый кадр придумывает одежду заново
+        const last = (st.wardrobe?.history || []).slice(-1)[0];
+        if (last && (!today || !last.date || last.date === today)) {
+            const en = String(last.en || (st.wardrobe?.closet || []).find(x => x?.title === last.title)?.en || '').trim();
+            if (en) out[userName] = en;
+        }
     }
     // наряд, выбранный в гардеробе героя, — если на сегодня текст постов одежду не задал
     for (const n of [st.mainCharCard, ...(st.npcs || [])]) {
@@ -10958,6 +10966,8 @@ function cleanSingleComicPanelPrompt(rawPrompt, panelIdx = 0) {
         p = p.replace(/\b(?:no humans|still life|intertwined fingers|interlaced fingers|clasped hands)\b\s*,?/gi, '')
              .replace(/,\s*,+/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
         if (!/\bhand focus\b/i.test(p)) p = `hand focus, ${p}`;
+        // без «голова за кадром» NovelAI рисует вместо рук портрет незнакомого человека
+        if (!/\b(head out of frame|face out of frame|cropped head)\b/i.test(p)) p = p.replace(/\bhand focus\b/i, 'hand focus, head out of frame, close-up of hands');
     } else if (p2Mode === 'DETAIL') {
         p = p.replace(/\b(?:head out of frame|face out of frame|cropped head|headless|no humans|bare hands|two hands only)\b\s*,?/gi, '')
              .replace(/,\s*,+/g, ', ').replace(/^,\s*|,\s*$/g, '').trim();
@@ -11682,7 +11692,7 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const handAntiMutantNeg = isHandDetail ? 'extra hands, multiple hands, 3 hands, 4 hands, extra arms, 3 arms, disembodied hands, mutated hands, malformed hands, bad hands, extra fingers, too many fingers, 6 fingers, 7 fingers, fused fingers, tangled fingers, extra digits, motion blur hands, text on cards, letters on cards' : '';
         const isNeckMacro = /\b(neck|collarbone|clavicle|throat|hickey|bruise|bite mark)\b/i.test(cleanDesc);
         const neckAntiDecapNeg = isNeckMacro ? 'headless, decapitated, severed head, severed neck, gore, guro, grotesque, meat, flesh cross-section, eye on neck, face on neck, disembodied, body horror' : '';
-        const macroNoStrangersNeg = isHandDetail ? 'disembodied limb, floating hand, floating arm, severed hand, multiple girls, multiple boys, crowd, background people, extra person' : '';
+        const macroNoStrangersNeg = isHandDetail ? (/\b(hand focus|hands focus|head out of frame)\b/i.test(cleanDesc) && !/\b(lips|mouth|eyes?|face|ear|neck)\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, looking at viewer, ' : '') + 'disembodied limb, floating hand, floating arm, severed hand, multiple girls, multiple boys, crowd, background people, extra person' : '';
         const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, handAntiMutantNeg, macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
         return { ...(baseRefs || {}), images: [], charCaptions: [], extraNeg: mergedNeg, note: '' };
     }
@@ -12658,7 +12668,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const isMonoComic = isMonochromeComicStyle(cStyle);
                 const cleanRawFrame = isMonoComic ? enforceMonochromeMangaPrompt(rawFrameDesc, false) : rawFrameDesc;
                 // Кадр-предмет (no humans): теги стиля про лица («expressive faces») заставляют NovelAI рисовать лица на ботинках и чашках
-                const isObjectFrame = /\b(no humans|object focus|still life|scenery)\b/i.test(cleanRawFrame);
+                const isObjectFrame = /\b(no humans|object focus|still life|scenery)\b/i.test(cleanRawFrame)
+                    || (/\b(hand focus|hands focus)\b/i.test(cleanRawFrame) && /\bhead out of frame\b/i.test(cleanRawFrame)); // и руки: лица в кадре быть не должно
                 const frameNaiStyle = isObjectFrame
                     ? String(singleFrameNaiStyle || '').split(/\s*,\s*/).filter(t => t && !/\b(faces?|expressions?|expressive|eyes|character|characters|emotional)\b/i.test(t)).join(', ')
                     : singleFrameNaiStyle;
@@ -15581,7 +15592,7 @@ async function revealOutfit(st) {
     }
     const res = parseAndApply(raw.split('\n').filter(l => /STIMULUS|SCALE/i.test(l)).join('\n'), st);
     const entry = {
-        occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects,
+        occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects, en: a.look.en || '',
         result: result || 'Сцена прошла — каждый запомнил этот образ по-своему.',
         others: (a.options || []).filter(o => o !== a.look).map(o => ({ title: o.title, effects: o.effects })),
         image: a.image || '',

@@ -27,3 +27,8 @@ console.log('passport:', JSON.stringify(st.castLooks['ирма']));
 const P3b = "wide panel, wide shot, 1boy, 1girl, Bramm, Maren, spring, bubble, CHAR1: 1boy, Bramm, tall, black wolf ears || CHAR2: 1girl, Maren, fox girl, copper hair";
 const pb = parsePanelTextAndCharSlots(P3b); console.log('comma slot:', pb.charCaptions.length, '|', pb.prompt);
 const pc = parsePanelTextAndCharSlots("a, b | CHAR1: 1girl, x || CHAR2: 1boy, y"); console.log('single bar:', pc.charCaptions.length, '|', pc.prompt);
+console.log('hands:', cleanSingleComicPanelPrompt('[HANDS] solo, hand focus, 1girl, close-up, pale slender fingers, pulling leech', 1, ''));
+const rh = buildRefsForSingleComicFrame({ extraNeg: '' }, cleanSingleComicPanelPrompt('[HANDS] solo, hand focus, 1girl, pale fingers, pulling leech', 1, ''), [], 1, []);
+console.log('neg has face:', /\bface, head\b/.test(rh.extraNeg));
+const rl = buildRefsForSingleComicFrame({ extraNeg: '' }, 'extreme close-up, lips, holding cup, head out of frame', [], 1, []);
+console.log('lips neg has face:', /\bface, head\b/.test(rl.extraNeg || ''));

@@ -1,0 +1,10 @@
+const fs = require('fs');
+const base = fs.readFileSync(__dirname + '/t_q2.js', 'utf8').split('\n').slice(0, 16).join('\n');
+eval(base.replace(/^const post[\s\S]*$/m, ''));
+const closet = [{ title: 'Мшистый шепот', en: 'fitted dark green linen tunic, grey-green wool moss-textured cloak' }];
+const mk = (active, hist, date) => ({ time: { date }, heroOutfits: {}, npcs: [], wardrobe: { active, history: hist, closet } });
+const m1 = nnbHeroOutfitMemory(mk(null, [{ title: 'Мшистый шепот', date: '1142-10-16' }], '1142-10-16'));
+const m2 = nnbHeroOutfitMemory(mk(null, [{ title: 'Мшистый шепот', date: '1142-10-15' }], '1142-10-16'));
+const m3 = nnbHeroOutfitMemory(mk({ status: 'choosing', options: [] }, [{ title: 'Мшистый шепот', date: '1142-10-16' }], '1142-10-16'));
+const m4 = nnbHeroOutfitMemory(mk(null, [{ title: 'Чужой', en: 'red dress', date: '1142-10-16' }], '1142-10-16'));
+console.log('same day:', JSON.stringify(m1)); console.log('new day:', JSON.stringify(m2)); console.log('choosing:', JSON.stringify(m3)); console.log('en in history:', JSON.stringify(m4));
