@@ -10431,7 +10431,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     // с другим героем того же пола (Ирма получала внешность Марен). Дописываем названных в тексте страницы
     try {
         // прямую речь не считаем: «Брамм бы не одобрил» не значит, что Брамм в кадре
-        const pageTxt0 = nnbStripRuSpeech(String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ')).trim();
+        const pageTxt0 = nnbStripRuSpeech(String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)\b[^\]\n]*\]/gi, ' ')).trim();
         if (Array.isArray(cast) && cast.length && pageTxt0) {
             const inCast = n => cast.some(x => { const c = String(typeof x === 'string' ? x : x?.name || '').toLowerCase().replace(/ё/g, 'е'); const m = String(n).toLowerCase().replace(/ё/g, 'е'); return c === m || (c.length >= 3 && m.length >= 3 && (c.includes(m) || m.includes(c))); });
             const first = n => { const w = String(n).trim().split(/\s+/); return w.length > 1 && w[0].length >= 3 ? w[0] : ''; };
@@ -10451,7 +10451,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     let changers = null;
     if (clothesChange) {
         // служебную строку «[Date… Characters: …]» не считаем: она склеивалась с первым предложением и делала всех «переодевающимися»
-        const sents = String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ').split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim());
+        const sents = String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)\b[^\]\n]*\]/gi, ' ').split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim());
         const named = (h, t) => isNameMentionedInText(h.name, t) || (String(h.name).trim().includes(' ') && String(h.name).trim().split(/\s+/)[0].length >= 3 && isNameMentionedInText(String(h.name).trim().split(/\s+/)[0], t));
         const who = new Set();
         sents.forEach((t, i) => {
