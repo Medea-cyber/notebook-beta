@@ -10315,7 +10315,27 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     for (const k of Object.keys(chapterLock)) { const mk = Object.keys(memNow).find(x => x.toLowerCase() === k.toLowerCase()); if (mk && sync.changed) outfitMap[k] = memNow[mk]; }
     const reg = nnbBuildPageCast(st, cast, firstPanelRaw || '', outfitMap, sync.cats);
     // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
-    const clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
+    let clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
+    // Кто именно раздевается/переодевается: герои, названные в предложении со сменой одежды (или в предыдущем, если там «он/она»).
+    // Тогда одежду отпускаем только им, а остальных держим в своей (раньше «Юрий голый по пояс» снимал замок одежды со всей страницы)
+    let changers = null;
+    if (clothesChange) {
+        const sents = String(comicOpts?.chunkText || '').split(/(?<=[.!?…])\s+/);
+        const named = (h, t) => isNameMentionedInText(h.name, t) || (String(h.name).trim().includes(' ') && String(h.name).trim().split(/\s+/)[0].length >= 3 && isNameMentionedInText(String(h.name).trim().split(/\s+/)[0], t));
+        const who = new Set();
+        sents.forEach((t, i) => {
+            if (!NNB_CLOTHES_CHANGE_RU_RE.test(t)) return;
+            let hs = reg.filter(h => named(h, t));
+            if (!hs.length && i > 0) hs = reg.filter(h => named(h, sents[i - 1]));
+            hs.forEach(h => who.add(h.name));
+        });
+        if (who.size) {
+            changers = who;
+            clothesChange = false;
+            reg.forEach(h => { if (who.has(h.name)) h.outfit = ''; });
+            logImageDiag(`👔 Одежда меняется только у: ${[...who].join(', ')} — остальные остаются в своей`);
+        }
+    }
     if (clothesChange) reg.forEach(h => { if (!nnbIsHeroineName(h.name)) h.outfit = ''; }); // наряд героини меняет только она сама в гардеробе
     // На этой странице героиня сняла вещь («без накидки», «сбрасывает накидку»): гардероб не трогаем, но на этой странице вещь не дорисовываем
     try {
@@ -10329,7 +10349,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
             logImageDiag(`👔 ${h.name}: на этой странице без «${sig}» (в тексте: ${it.ru}); гардероб не меняю`);
         }
     } catch (e) { /* ignore */ }
-    return { reg, clothesChange };
+    return { reg, clothesChange, changers };
 }
 // Блоки «кто есть кто» для страницы одной картинкой: внешность и одежда каждого героя, номер его образца среди картинок
 function nnbPageCastBlocks(reg, who = [], lockClothes = true) {
@@ -12584,6 +12604,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             } else {
             let pageCastReg = null;
             let pageClothesChange = false;
+            let pageChangers = null;
             const singleFrameNaiStyle = stripMultiPanelTagsForSingleFrame(cStyle?.naiTags || '');
             const frameUrls = [];
             for (let fIdx = 0; fIdx < framesToDraw.length; fIdx++) {
@@ -12596,6 +12617,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                         const pc = await nnbPreparePageCast(st, mesId, comicOpts, cast, framesToDraw[0] || '');
                         pageCastReg = pc.reg;
                         pageClothesChange = pc.clothesChange;
+                        pageChangers = pc.changers || null;
                     }
                     const panelSpeakers = (Array.isArray(rawLlmQuotes) ? rawLlmQuotes : [])
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
@@ -12619,7 +12641,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                             }
                             const mem = nnbHeroOutfitMemory(st);
                             const has = Object.keys(mem).some(k => k.toLowerCase().replace(/ё/g, 'е') === String(h.name).toLowerCase().replace(/ё/g, 'е'));
-                            if (!has || (pageClothesChange && fIdx === 0)) {
+                            if (!has || ((pageClothesChange || (pageChangers && pageChangers.has(h.name))) && fIdx === 0)) {
                                 nnbRememberHeroOutfit(st, h.name, cap);
                                 try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
                                 if (nnbOutfitTokens(cap).length) logImageDiag(`👔 Одежда «${h.name}» запомнена`, nnbOutfitTokens(cap).join(', '));
