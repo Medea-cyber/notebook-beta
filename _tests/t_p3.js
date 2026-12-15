@@ -24,3 +24,6 @@ console.log('slots kept:', r.charCaptions.length);
 const st = { castLooks: {} };
 nnbReadLooksPassports(st, 'CAST: Брамм, Марен Дикая, Ирма\nLOOKS: Ирма = 1girl, adult woman, tall, pale skin, jaw-length hair, wet black hair, serious expression, sitting on overturned rowboat, red royal tabard, leather bird mask on lap');
 console.log('passport:', JSON.stringify(st.castLooks['ирма']));
+const P3b = "wide panel, wide shot, 1boy, 1girl, Bramm, Maren, spring, bubble, CHAR1: 1boy, Bramm, tall, black wolf ears || CHAR2: 1girl, Maren, fox girl, copper hair";
+const pb = parsePanelTextAndCharSlots(P3b); console.log('comma slot:', pb.charCaptions.length, '|', pb.prompt);
+const pc = parsePanelTextAndCharSlots("a, b | CHAR1: 1girl, x || CHAR2: 1boy, y"); console.log('single bar:', pc.charCaptions.length, '|', pc.prompt);

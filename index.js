@@ -11442,7 +11442,8 @@ function replaceOriginalPlaceholderWithNpcAppearance(rawPromptStr, st) {
 function parsePanelTextAndCharSlots(rawPanelStr) {
     const raw = String(rawPanelStr || '').trim();
     if (!raw) return { prompt: '', charCaptions: [] };
-    const segments = raw.split(/\s*\|\|\s*/);
+    // модель иногда отделяет слот запятой или одной чертой («…, CHAR1: …») — считаем это тем же разделителем «||»
+    const segments = raw.replace(/\s*(?:[,;]|\|(?!\|))\s*(?=CHAR\s*\d+\s*[:：])/gi, ' || ').split(/\s*\|\|\s*/);
     const baseParts = [];
     const charCaps = [];
     for (const seg of segments) {
