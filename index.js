@@ -6356,7 +6356,7 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
                 })
                 : [];
             const builtNegCharCaptions = builtCharCaptions.map((cObj, idx) => ({
-                char_caption: ['lowres, bad anatomy, bad hands, merged bodies, fused limbs', ...(inter.negs[idx] || [])].join(', '),
+                char_caption: ['lowres, bad anatomy, bad hands, merged bodies, fused limbs', ...(inter.negs[idx] || []), ...(Array.isArray(refs?.charNegs) && refs.charNegs[idx] ? [refs.charNegs[idx]] : [])].join(', '),
                 centers: cObj.centers,
             })).map(cObj => isStrictMonochrome ? { ...cObj, char_caption: `color, colorful, full color, yellow, orange, pink, red, blue, green, brown, blonde, ${cObj.char_caption}` } : cObj);
             if (builtCharCaptions.length) {
@@ -9303,13 +9303,35 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
             // «pov + penis + penetration» NovelAI читает как зритель-мужчина, который входит в героя: анатомию убираем, близость — намёком
             // если по тексту страпон или анал — это и есть сцена: ничего не запрещаем, ставим pegging
             const peggingInPost = /((?<![а-я])анал|страп-?он|(?<![а-я])в\s+(?:его\s+)?(?:зад\b|попк|анус)|пеггинг)/.test(t);
+            const penetrative = /\b(?:sex|vaginal|penis|penetration|cowgirl position|straddling)\b/i.test(String(prompt || ''));
             if (peggingInPost) {
                 add.push('male focus', 'lying on back', 'from above', 'looking up at viewer', 'pegging', 'strap-on', 'anal');
                 notes.push('страпон по тексту: pegging');
+            } else if (penetrative) {
+                // проверено 15.12 (24 генерации): один он в кадре — 0 из 4; героиня в кадре без головы, у каждого свой негатив,
+                // у него «ноги вместе» — 3 из 4. Поэтому героиня входит в кадр отдельным слотом: бёдра, грудь, волосы, руки
+                const tags = String(prompt || '').split(',').map(x => x.trim()).filter(Boolean);
+                const actRe = /^(?:nsfw|explicit|hetero|sex|vaginal|penis|pussy|penetration|testicles|erection|cowgirl position|reverse cowgirl position|girl on top|boy on top|straddling|femdom|implied sex|pov|pov hands|first-person view|female pov|female hands|from above|from below|1girl|breasts?|crossdressing|male focus|looking up at viewer|close-up)$/i;
+                const placeRe = /(room|bed\b|bed sheets|sheets|pillow|night|day|evening|morning|light|lighting|lamp|window|interior|outdoors|indoors|forest|depth of field|bokeh)/i;
+                const his = tags.filter(x => !actRe.test(x) && !placeRe.test(x));
+                if (!his.some(x => /^1boy$/i.test(x))) his.unshift('1boy');
+                his.push('penis', 'legs together', 'legs straight', 'lying on back');
+                if (/запяст/.test(t)) his.push('wrists held');
+                const place = tags.filter(x => placeRe.test(x) && !actRe.test(x));
+                const herLook = h.split(',').map(x => x.trim()).filter(x => /(hair|figure|body|skin|curvy|slim|freckle|hips|thighs)/i.test(x) && !/(eye|face|bangs|lips|ear)/i.test(x));
+                const hers = ['1girl', 'head out of frame', ...herLook, 'breasts', 'thighs', 'pussy', 'straddling', /запяст/.test(t) ? "holding another's wrists" : 'hands on another\'s chest', 'female pov'];
+                const base = ['nsfw', 'explicit', 'hetero', 'sex', 'vaginal', 'penis in pussy', 'cowgirl position', 'girl on top', 'femdom', 'pov', 'female pov', 'straddling', 'from above', ...place];
+                notes.push('глазами героини, она сверху: героиня в кадре без головы (бёдра, грудь, руки), у каждого свой негатив');
+                return {
+                    prompt: base.join(', '),
+                    neg: 'male pov, 2boys, futanari, anal, spread legs, legs up',
+                    notes,
+                    charCaps: [[...new Set(his)].join(', '), [...new Set(hers)].join(', ')],
+                    charNegs: ['pussy, vagina, breasts, female body, spread legs, legs up, anal', 'penis, testicles, futanari, male body'],
+                };
             } else {
                 p = p.replace(/\b(?:penis|penetration|testicles|erection|sex from behind)\b\s*,?\s*/gi, '');
-                add.push('male focus', 'lying on back', 'from above', 'looking up at viewer', 'implied sex');
-                neg += ', anal, male penetrating';
+                add.push('male focus', 'from above', 'looking up at viewer');
             }
             neg += `, female focus, girl on top, cowgirl position, breasts, pussy, feminine body, futanari${dressInPost ? '' : ', crossdressing, dress'}`;
             notes.push('в кадре только он: позы «она сверху» убраны из его тегов');
@@ -13161,6 +13183,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 prompt = pf.prompt;
                 extraNeg = [extraNeg, pf.neg].filter(Boolean).join(', ');
                 if (refs) refs.extraNeg = extraNeg; else refs = { images: [], extraNeg, charCaptions: [], note: '' };
+                if (Array.isArray(pf.charCaps)) { refs.charCaptions = pf.charCaps; refs.charNegs = pf.charNegs; charCaptions = pf.charCaps; }
                 logImageDiag('👁 POV глазами героини', pf.notes.join(' | '));
             }
         }
@@ -24461,3 +24484,4 @@ jQuery(async () => {
     renderWelcomeUsageWidgetSoon();
     scheduleAutoChatImageOptimization();
 });
+window.__nnbLab = { drawViaNovelAi, storeImage }; // TEMP LAB
