@@ -9316,10 +9316,11 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
                 const his = tags.filter(x => !actRe.test(x) && !placeRe.test(x));
                 if (!his.some(x => /^1boy$/i.test(x))) his.unshift('1boy');
                 his.push('penis', 'legs together', 'legs straight', 'lying on back');
-                if (/запяст/.test(t)) his.push('wrists held');
+                const wristsUp = /запяст[а-я]*[^.!?]{0,50}над\s+(?:его|своей)\s+голов/.test(t);
+                if (/запяст/.test(t)) his.push(wristsUp ? 'arms above head, wrists held' : 'wrists held');
                 const place = tags.filter(x => placeRe.test(x) && !actRe.test(x));
                 const herLook = h.split(',').map(x => x.trim()).filter(x => /(hair|figure|body|skin|curvy|slim|freckle|hips|thighs)/i.test(x) && !/(eye|face|bangs|lips|ear)/i.test(x));
-                const hers = ['1girl', 'head out of frame', ...herLook, 'breasts', 'thighs', 'pussy', 'straddling', /запяст/.test(t) ? "holding another's wrists" : 'hands on another\'s chest', 'female pov'];
+                const hers = ['1girl', 'head out of frame', ...herLook, 'breasts', 'thighs', 'pussy', 'straddling', /запяст/.test(t) ? (wristsUp ? "holding another's wrists, pinning another's arms above head" : "holding another's wrists") : 'hands on another\'s chest', 'female pov'];
                 const base = ['nsfw', 'explicit', 'hetero', 'sex', 'vaginal', 'penis in pussy', 'cowgirl position', 'girl on top', 'femdom', 'pov', 'female pov', 'straddling', 'from above', ...place];
                 notes.push('глазами героини, она сверху: героиня в кадре без головы (бёдра, грудь, руки), у каждого свой негатив');
                 return {
@@ -10750,6 +10751,41 @@ const NNB_ACT_PASSIVE = [
 // контакт: точки слева/справа не ставим, пусть NovelAI сам расставит тела
 const NNB_CONTACT_RE = /\b(sitting on (?:his |her |another'?s? |someone'?s? )?lap|on (?:his|her) lap|curl(?:ing|ed) up on lap|sitting on (?:person|another)|straddling|girl on top|boy on top|on top of (?:him|her)|carrying (?:him|her|another)|being carried|princess carry|piggyback|pinned(?: down)?|pinning (?:him|her)? ?down|holding (?:him|her)? ?down|lying on (?:person|another|him|her)|cowgirl position|reverse cowgirl|spooning|(?:source|target)#(?:sitting on lap|sitting on person|straddling|princess carry|carrying|piggyback|pinning down))\b/i;
 const NNB_FEM_CLOTH_RE = /\b((?:[a-z-]+ )?(?:sundress|dress|skirt|miniskirt|frills|frilled \w+|ruffles|ruffled \w+|thighhighs|stockings|pantyhose|maid outfit|maid headdress|apron dress|bikini|lingerie|camisole|high heels|pumps|bra|panties|garter belt))\b/gi;
+// детали позы из текста поста: кто что делает (по местоимению «его/её» — кому делают). Уточняют только кадр, где это действие уже есть
+const NNB_POSE_DETAILS = [
+    { ru: /запяст[а-я]*[^.!?]{0,50}над\s+(?:его|ее|своей)\s+голов|руки\s+над\s+(?:его|ее)\s+голов/, frame: /\b(?:wrists?|pinning down|pinned|arms up|arms above head|hands above head)\b/i, actor: "holding another's wrists, pinning another's arms above head", receiver: 'arms above head, wrists held' },
+    { ru: /за\s+подбород/, frame: /\b(?:chin|face|looking up|eye contact)\b/i, actor: "hand on another's chin", receiver: 'chin grab, looking up' },
+    { ru: /(?:тян|дерг|потян|схват)[а-я]*\s+(?:его|ее)?\s*за\s+волос/, frame: /\bhair\b/i, actor: "pulling another's hair", receiver: 'hair pull, head tilted back' },
+    { ru: /цел[уо][а-я]*\s+(?:его|ее)\s+в\s+шею/, frame: /\bkiss/i, actor: 'kissing neck', receiver: 'neck kiss' },
+];
+let nnbPoseTextCtx = ''; // текст поста/страницы, которую сейчас рисуем
+function nnbPoseDetailAdds(caps, postText) {
+    const adds = caps.map(() => []);
+    const notes = [];
+    if (caps.length !== 2 || !postText) return { adds, notes };
+    const isBoy = c => /\b1boy\b/i.test(c) && !/\b1girl\b/i.test(c);
+    const isGirl = c => /\b1girl\b/i.test(c) && !/\b1boy\b/i.test(c);
+    const bi = caps.findIndex(isBoy), gi = caps.findIndex(isGirl);
+    if (bi < 0 || gi < 0) return { adds, notes };
+    const all = caps.join(', ');
+    for (const sent of String(postText).split(/(?<=[.!?…])\s+|\n+/)) {
+        const t = nnbRuNorm(sent);
+        for (const d of NNB_POSE_DETAILS) {
+            const m = t.match(d.ru);
+            if (!m || !d.frame.test(all)) continue;
+            // кому делают: «его» — ему, «ее» — ей; если не понять — пропускаем
+            const near = t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 10);
+            const recv = /(?<![а-я])его(?![а-я])/.test(near) ? bi : /(?<![а-я])ее(?![а-я])/.test(near) ? gi : -1;
+            if (recv < 0) continue;
+            const act = recv === bi ? gi : bi;
+            const has = (i, tag) => new RegExp(`(^|,)\\s*${tag.split(',')[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(,|$)`, 'i').test(caps[i] + ', ' + adds[i].join(', '));
+            if (!has(act, d.actor)) adds[act].push(d.actor);
+            if (!has(recv, d.receiver)) adds[recv].push(d.receiver);
+            notes.push(`поза из текста: ${d.actor.split(',')[0]} (${act + 1}→${recv + 1})`);
+        }
+    }
+    return { adds, notes };
+}
 function nnbAdjustCharInteraction(caps, basePrompt) {
     const list = (Array.isArray(caps) ? caps : []).map(c => String(c || ''));
     const out = { caps: list.slice(), negs: list.map(() => []), useCoords: list.length >= 2, notes: [], baseAdd: '' };
@@ -10790,6 +10826,10 @@ function nnbAdjustCharInteraction(caps, basePrompt) {
             }
         }
     }
+    // 1б) детали позы из текста поста (запястья над головой и т. п.)
+    const pd = nnbPoseDetailAdds(out.caps, nnbPoseTextCtx);
+    pd.adds.forEach((a, i) => { if (a.length) out.caps[i] += `, ${a.join(', ')}`; });
+    out.notes.push(...pd.notes);
     // 2) контакт — без точек «слева/справа»
     if (NNB_CONTACT_RE.test(`${basePrompt || ''}, ${out.caps.join(', ')}`)) { out.useCoords = false; out.notes.push('контакт: без точек'); }
     // 3) женская одежда на парне: crossdressing ему, эта одежда — в негатив девушке
@@ -12697,6 +12737,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
 async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null, sceneOnly = false) {
     const startChatId = ctx().chatId;
     nnbOutfitMesCtx = Number.isInteger(mesId) ? mesId : (ctx().chat?.length ?? 0) - 1;
+    nnbPoseTextCtx = String(comicOpts?.chunkText || ctx().chat?.[nnbOutfitMesCtx]?.mes || '');
     // раскадровка этой страницы уже пришла в общем запросе на главу — второй раз модель не спрашиваем
     const preparedRaw = String(comicOpts?.preparedRaw || '').trim();
     if (comicOpts && 'preparedRaw' in comicOpts) { comicOpts = { ...comicOpts }; delete comicOpts.preparedRaw; }
