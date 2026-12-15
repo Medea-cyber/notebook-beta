@@ -9291,7 +9291,8 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
     const leads = /(сверху|оседлал|опускается на него|опустилась на него|села на него|садится на него|садится сверху|прижима[а-я]*\s+его\s+запяст|держит\s+его\s+(?:тонкие\s+)?запяст|прижимая\s+его|ошейник\s+на\s+его|на\s+его\s+шее\s+[а-я\s]*ошейник|толкает\s+его\s+на)/.test(t);
     const sexy = /\b(sex|hetero|penis|vaginal|cowgirl|straddling|erection|nsfw)\b/i.test(p);
     const maleInFrame = /\b1boy\b/i.test(p) && !/\b(?:1girl|2girls)\b/i.test(p);
-    let neg = 'male pov, male hands, hairy arms, 2boys, yaoi';
+    // запрещаем только то, что точно не нужно в этом кадре: второго мужчину — лишь когда в тегах один
+    let neg = `male pov, male hands, hairy arms${maleInFrame ? ', 2boys' : ''}`;
     if (leads) {
         p = p.replace(/\bboy on top\b\s*,?/gi, '');
         if (maleInFrame) {
@@ -9299,8 +9300,18 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
             // платье на нём в этом посте прямо названо — его оставляем, иначе убираем женскую одежду (запомненную с прошлых сцен)
             const dressInPost = /(плать|юбк|чулк|сарафан|блузк)/.test(t);
             p = p.replace(dressInPost ? /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?)\b\s*,?\s*/gi : /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?|crossdressing)\b\s*,?\s*/gi, '');
-            add.push('male focus', 'lying on back', 'from above', 'looking up at viewer');
-            neg += `, 1girl, female focus, girl on top, cowgirl position, breasts, pussy, feminine body, futanari${dressInPost ? '' : ', crossdressing, dress'}`;
+            // «pov + penis + penetration» NovelAI читает как зритель-мужчина, который входит в героя: анатомию убираем, близость — намёком
+            // если по тексту страпон или анал — это и есть сцена: ничего не запрещаем, ставим pegging
+            const peggingInPost = /((?<![а-я])анал|страп-?он|(?<![а-я])в\s+(?:его\s+)?(?:зад\b|попк|анус)|пеггинг)/.test(t);
+            if (peggingInPost) {
+                add.push('male focus', 'lying on back', 'from above', 'looking up at viewer', 'pegging', 'strap-on', 'anal');
+                notes.push('страпон по тексту: pegging');
+            } else {
+                p = p.replace(/\b(?:penis|penetration|testicles|erection|sex from behind)\b\s*,?\s*/gi, '');
+                add.push('male focus', 'lying on back', 'from above', 'looking up at viewer', 'implied sex');
+                neg += ', anal, male penetrating';
+            }
+            neg += `, female focus, girl on top, cowgirl position, breasts, pussy, feminine body, futanari${dressInPost ? '' : ', crossdressing, dress'}`;
             notes.push('в кадре только он: позы «она сверху» убраны из его тегов');
         }
         if (!hasTag('femdom')) add.push('femdom');
@@ -9429,7 +9440,9 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
     // одиночная сцена, а в самом посте одежду снимают или меняют («стягивает с него кардиган»): одежду героев берём из текста, не из памяти
     const singleClothesChange = !comicOpts?.enabled && NNB_CLOTHES_CHANGE_RU_RE.test(String(fullTargetText || ''));
     const outfitLockEntries = singleClothesChange ? [] : Object.entries(outfitLockSrc || {}).filter(([, v]) => v).map(([k, v]) => `• ${k}: ${v}`);
-    const outfitLockLine = outfitLockEntries.length
+    const outfitLockLine = singleClothesChange
+        ? `\n[👕 CLOTHES: this post itself changes clothes (something is put on or taken off). Dress every character EXACTLY as THIS post says at this moment: what was taken off is NOT worn; do NOT carry clothes over from earlier posts. Give every item that is still worn a colour.]`
+        : outfitLockEntries.length
         ? `\n[🔒 CHAPTER CLOTHES LOCK (fixed since page 1 — keep these clothes STRICTLY 1-to-1 until the text says directly that the character changed):\n${outfitLockEntries.join('\n')}\nIf an item has no colour here, pick it from the post text (or a neutral one) and then write THE SAME colour in every frame.]`
         : `\n[👕 CLOTHES: ALWAYS give every item of clothing a colour (white puffy jacket, light blue hospital gown, dark grey sweater) and repeat it identically in every frame — otherwise NovelAI recolours the item every time.]`;
     const passportLine = (comicOpts?.chapterCharPassport && String(comicOpts.chapterCharPassport).trim())
