@@ -10392,6 +10392,7 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         // берём из карточки, иначе модель каждый кадр придумывает своё (Юрию — бомбер с джинсами вместо худи)
         let outfit = outfitKey ? outfitMap[outfitKey] : '';
         if (!nnbIsHeroineName(n.name) && !n.__persona) {
+            outfit = nnbOutfitTokens(outfit).join(', '); // старая память могла сохранить действие («taking off shirt») — отсеиваем
             const memToks = nnbOutfitTokens(outfit);
             const memCats = new Set(memToks.map(t => nnbClothCat(t)));
             const cardAdd = nnbOutfitTokens(n.appearanceEn).filter(t => !memCats.has(nnbClothCat(t)) && !memToks.some(m => m.toLowerCase() === t.toLowerCase()));
@@ -10503,7 +10504,12 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
             let ti = Number.isInteger(mesId) ? mesId : ch.length - 1;
             const names = nnbAllHeroNames(st);
             const last = new Map();
-            for (let k = Math.max(0, ti - 10); k < ti; k++) {
+            // новый день по заголовку поста ([Date: …]) — героиня снова одета: раньше этой границы не смотрим
+            const postDate = m => { const mm = String(m?.mes || '').match(/\[(?:Date|Дата)\s*:\s*([^|,\]]+)/i); return mm ? mm[1].trim() : ''; };
+            const pageDate = postDate(ch[ti]);
+            let from = Math.max(0, ti - 10);
+            if (pageDate) for (let k = ti - 1; k >= from; k--) { const d0 = postDate(ch[k]); if (d0 && d0 !== pageDate) { from = k + 1; break; } }
+            for (let k = from; k < ti; k++) {
                 const m = ch[k];
                 if (!m || m.is_system) continue;
                 if (/переодел|переоделась|надела? (?:новый|другой) (?:наряд|образ)/i.test(String(m.mes || ''))) last.clear();
@@ -10969,8 +10975,11 @@ function nnbClothCat(tok) {
     for (const [cat, re] of Object.entries(NNB_CLOTH_CATS)) if (re.test(t)) return cat;
     return '';
 }
+// Действие с одеждой («taking off shirt», «shirt pulled over head») — не одежда: в память и замок одежды не берём
+// (иначе Брамм на следующий день во всех кадрах «снимает рубаху»)
+const NNB_CLOTH_ACTION_RE = /\b(taking off|takes off|take off|putting on|puts on|pulling (?:off|down|up|on)|pulled (?:off|over|down|up)|over (?:his|her|the)? ?head|removing|undressing|dressing|lifting|unbuttoning|unlacing|unzipping|tugging|half-dressed|clothes on floor|discarded|dropping|throwing)\b/i;
 function nnbOutfitTokens(text) {
-    return String(text || '').split(/\s*,\s*/).map(x => x.trim()).filter(x => x && nnbClothCat(x) && x.split(/\s+/).length <= 7);
+    return String(text || '').split(/\s*,\s*/).map(x => x.trim()).filter(x => x && nnbClothCat(x) && x.split(/\s+/).length <= 7 && !NNB_CLOTH_ACTION_RE.test(x));
 }
 const NNB_CLOTH_WORDS_RU = '(?:одежд|куртк|пальто|плащ|шуб|пуховик|рубашк|рубах|блузк|юбк|брюк|штан|джинс|плать|свитер|кофт|футболк|майк|топ|халат|туфл|ботин|сапог|кед|кроссовк|шлеп|тапоч|шорт|купальн|плавк|бель|лифчик|бюстгальтер|трус|носк|чулк|колготк|шарф|галстук|пиджак|жакет|кардиган|толстовк|худи|форм|костюм|пижам|ночнушк|сорочк|парео|бикини|перчатк|шапк|капюшон)';
 const NNB_CLOTHES_CHANGE_RU_RE = new RegExp(

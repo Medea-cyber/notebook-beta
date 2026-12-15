@@ -58,3 +58,7 @@ setTimeout(async () => {
   console.log('ORAL1:', o);
   console.log('ORAL2:', nnbEnforcePageCastOnFrame(o, [], r.reg, [], st, false).desc);
 }, 2100);
+setTimeout(async () => {
+  const r = await nnbPreparePageCast(st, 26, { chunkText: chat[26].mes.replace(/\n/g, ' ') }, ['Юрий', 'Брамм', 'Марен Дикая'], '');
+  console.log('DAY2:', r.reg.map(h => h.name + ' outfit=[' + h.outfit + '] removed=' + JSON.stringify(h.removed)).join(' || '));
+}, 2400);
