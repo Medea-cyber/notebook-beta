@@ -10694,6 +10694,8 @@ function nnbIntimateTagsFor(groupNorm, pageNorm) {
     const pose = nnbIntimatePose(groupNorm, pageNorm);
     // оральное с позой «сзади/сверху» не путаем: поза только для проникающего
     const poseTags = main && main.id === 'sex' ? pose.tags : pose.tags.filter(t => !/(sex from behind|doggystyle|cowgirl|girl on top|missionary|standing sex|spooning|sex from front|clothed sex)/.test(t));
+    // оральный / рукой: «не снимая туники» — тот, кто ласкает, одет (иначе NovelAI рисует обоих голыми)
+    if (main && main.id !== 'sex') pose.tags.forEach(t => { const m = t.match(/^clothed sex, (\w+) lifted$/); if (m) poseTags.push(`clothed, ${m[1]}`); });
     const tags = [main ? main.tags : '', ...poseTags].filter(Boolean).join(', ');
     const soft = main ? ((main.id === 'sex' && pose.soft) ? pose.soft : main.soft) : '';
     return { act: main ? main.id : '', tags, soft };
