@@ -8182,7 +8182,10 @@ function nnbSyncOutfitMemoryWithPost(st, postText, names) {
     for (const it of items.filter(x => x.remove)) {
         const sig = it.mat || it.en;
         if (!sig) continue;
+        // вещь сняла героиня — это решает её гардероб, у других героев ничего не убираем
+        if (it.hero && nnbIsHeroineName(it.hero)) continue;
         const holders = Object.entries(st.heroOutfits).filter(([k, v]) => v?.en && !nnbIsHeroineName(v.name || k) && (!today || !v.date || v.date === today)
+            && (!it.hero || keyOf(it.hero) === keyOf(v.name || k))
             && nnbOutfitTokens(v.en).some(t => nnbClothCat(t) === it.cat && t.toLowerCase().includes(sig.split(' ').pop())));
         if (holders.length !== 1) continue;
         const [k, v] = holders[0];
@@ -8401,6 +8404,8 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
             if (found.length < exactSelections.length) logImageDiag(`💬 Реплик модели найдено в тексте ${found.length} из ${exactSelections.length}: ненайденную не подставляю наугад`);
             return found.slice(0, maxQ);
         }
+        const lost = (llmQuotes || []).filter((q, i) => !exactSelections[i]).map(q => `«${String(q?.text || '').slice(0, 70)}»`);
+        if (lost.length) logImageDiag(`💬 Реплики модели не нашлись в тексте дословно (${lost.length} из ${(llmQuotes || []).length}) — облачка собираю запасным путём из текста поста`, lost.join(' | '));
     }
 
     const isSubsequenceMatch = (wordsA, wordsB) => {

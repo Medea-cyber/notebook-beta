@@ -17,3 +17,9 @@ console.log('lock', nnbApplyOutfitLock('1girl, solo, kneeling in boat, fox ears'
 console.log('lock2', nnbApplyOutfitLock('1girl, solo, kneeling in boat, grey-green wool moss-textured cloak', outfit, null, [{ cat: 'outer', sig: 'cloak' }], false));
 console.log('lockfull', nnbApplyOutfitLock('1girl, solo, kneeling in boat', outfit, null, [{ cat: 'outer', sig: 'cloak' }], true));
 console.log('lockfull-noremove', nnbApplyOutfitLock('1girl, solo, kneeling in boat', outfit, null, null, true));
+const st2 = { npcs: [{ name: 'Ирма' }], heroOutfits: { 'ирма': { name: 'Ирма', en: 'red royal tabard, dark oiled cloak, leather bandolier' } }, personaGender: 'girl' };
+const r2 = nnbSyncOutfitMemoryWithPost(st2, post, ['Марен Дикая', 'Ирма', 'Брамм']);
+console.log('irma keeps cloak:', /cloak/.test(st2.heroOutfits['ирма'].en), JSON.stringify(r2.log));
+const st3 = { npcs: [{ name: 'Ирма' }], heroOutfits: { 'ирма': { name: 'Ирма', en: 'red royal tabard, dark oiled cloak' } } };
+nnbSyncOutfitMemoryWithPost(st3, 'Ирма сбросила накидку на камни и закатала рукава.', ['Марен Дикая', 'Ирма']);
+console.log('irma removes own cloak:', !/cloak/.test(st3.heroOutfits['ирма'].en));
