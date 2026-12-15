@@ -11387,6 +11387,9 @@ const NNB_CLOTHES_CHANGE_RU_RE = new RegExp(
     // или «в её лавандовом платье», «в чужой рубашке», «в новом костюме»: герой в чужой или новой одежде
     + '|(?:^|[^а-яё])в\\s+(?:её|ее|его|чужом|чужой|чужих|новом|новой|новых)\\s+(?:[а-яё]+\\s+){0,2}' + NNB_CLOTH_WORDS_RU,
     'i');
+// одежда с чужого плеча («в её лавандовом платье», «в чужой рубашке»): запоминаем только на этот пост, потом герой снова в своём
+const NNB_BORROWED_CLOTHES_RU_RE = new RegExp('(?:^|[^а-яё])в\\s+(?:её|ее|чужом|чужой|чужих)\\s+(?:[а-яё]+\\s+){0,2}' + NNB_CLOTH_WORDS_RU, 'i');
+let nnbOutfitMesCtx = -1; // пост, который сейчас рисуем (для одежды «на один пост»)
 // Приводит одежду героя в тексте кадра/слота к запомненной. Видимость по кадру: в портрете не добавляем брюки и обувь
 // Канон-тег (zen'in naoya) тянет за собой каноничный костюм и перебивает одежду из сюжета — усиливаем вес сюжетной одежды
 function nnbWeightOutfitAgainstCanon(text, outfit) {
@@ -11493,7 +11496,8 @@ function nnbHeroOutfitMemory(st) {
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') st.heroOutfits = {};
     const today = st.time?.date || '';
     const out = {};
-    for (const [k, v] of Object.entries(st.heroOutfits)) {
+    for (const [k, v0] of Object.entries(st.heroOutfits)) {
+        const v = (v0 && Number.isInteger(v0.onlyMes) && v0.onlyMes !== nnbOutfitMesCtx) ? v0.prev : v0;
         if (!v?.en || !nnbOutfitTokens(v.en).length) continue; // в памяти только действие («taking off shirt») — памяти нет
         if (nnbIsHeroineName(v.name || k)) continue;
         if (today && v.date && v.date !== today) continue; // новый день — одежда могла смениться
@@ -11524,7 +11528,7 @@ function nnbHeroOutfitMemory(st) {
     }
     return out;
 }
-function nnbRememberHeroOutfit(st, name, en) {
+function nnbRememberHeroOutfit(st, name, en, onlyMes = null) {
     if (!st || !name || !en || nnbIsHeroineName(name)) return;
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') st.heroOutfits = {};
     const key = String(name).toLowerCase().replace(/ё/g, 'е');
@@ -11534,7 +11538,15 @@ function nnbRememberHeroOutfit(st, name, en) {
     const rm = Array.isArray(prevRemoved) ? prevRemoved : [];
     const kept = toks.filter(t => !rm.some(r => nnbClothCat(t) === r.cat && new RegExp(`\\b${r.sig}\\b`, 'i').test(t)));
     if (!kept.length) return;
-    st.heroOutfits[key] = { name, en: kept.join(', '), date: st.time?.date || '', at: ctx().chat?.length ?? 0, ...(rm.length ? { removed: rm } : {}) };
+    const old = st.heroOutfits[key];
+    const rec = { name, en: kept.join(', '), date: st.time?.date || '', at: ctx().chat?.length ?? 0, ...(rm.length ? { removed: rm } : {}) };
+    if (Number.isInteger(onlyMes)) {
+        // чужая одежда на один пост: прежнюю свою одежду держим рядом, чтобы со следующего поста вернуть её
+        rec.onlyMes = onlyMes;
+        const base = old && Number.isInteger(old.onlyMes) ? old.prev : old;
+        if (base) rec.prev = base;
+    }
+    st.heroOutfits[key] = rec;
 }
 // Если слоты героев есть, описание героев в общей строке только мешает (двоится и перетекает на соседа) — убираем его оттуда
 function nnbStripCharacterDescFromBase(base, slots) {
@@ -12684,6 +12696,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
 
 async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, forcedCast = null, directorWhisper = '', comicOpts = null, sceneOnly = false) {
     const startChatId = ctx().chatId;
+    nnbOutfitMesCtx = Number.isInteger(mesId) ? mesId : (ctx().chat?.length ?? 0) - 1;
     // раскадровка этой страницы уже пришла в общем запросе на главу — второй раз модель не спрашиваем
     const preparedRaw = String(comicOpts?.preparedRaw || '').trim();
     if (comicOpts && 'preparedRaw' in comicOpts) { comicOpts = { ...comicOpts }; delete comicOpts.preparedRaw; }
@@ -13413,7 +13426,18 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                             const mem = nnbHeroOutfitMemory(st);
                             const has = Object.keys(mem).some(k => k.toLowerCase().replace(/ё/g, 'е') === String(h.name).toLowerCase().replace(/ё/g, 'е'));
                             if (!has || ((pageClothesChange || (pageChangers && pageChangers.has(h.name))) && fIdx === 0)) {
-                                nnbRememberHeroOutfit(st, h.name, cap);
+                                // «в её платье» у этого героя — одежда на один пост
+                                // кто в чужой одежде: названный в этом предложении, а при «он/она» — ближайший названный герой до 3 предложений назад
+                                const borrowedHere = String(comicOpts?.chunkText || '').split(/(?<=[.!?…])\s+|\n+/).some((t, i, arr) => {
+                                    if (!NNB_BORROWED_CLOTHES_RU_RE.test(t)) return false;
+                                    for (let j = i; j >= Math.max(0, i - 3); j--) {
+                                        const named = pageCastReg.filter(x => isNameMentionedInText(x.name, arr[j]));
+                                        if (named.length) return named.some(x => x.name === h.name) && (j === i || named.length === 1 || isNameMentionedInText(h.name, arr[j].split(/[,;:]/)[0]));
+                                    }
+                                    return false;
+                                });
+                                nnbRememberHeroOutfit(st, h.name, cap, borrowedHere && Number.isInteger(nnbOutfitMesCtx) && nnbOutfitMesCtx >= 0 ? nnbOutfitMesCtx : null);
+                                if (borrowedHere) logImageDiag(`👔 «${h.name}» в чужой одежде — запоминаю только на этот пост`);
                                 try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
                                 if (nnbOutfitTokens(cap).length) logImageDiag(`👔 Одежда «${h.name}» запомнена`, nnbOutfitTokens(cap).join(', '));
                             }
