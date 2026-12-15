@@ -9447,7 +9447,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
                 'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only, see the 18+ RULE below; never replace the act with hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; if the text says someone stays dressed (\"не снимая туники\"), write that clothing (tunic lifted, clothed sex) — otherwise nude; for oral sex write fellatio/cunnilingus, the mouth may be in frame but not the eyes; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
-                '18+ RULE: if this passage describes the sex act itself, exactly ONE frame of the page — whichever frame matches that moment (PANEL1, PANEL2, PANEL3 or PANEL4) — must start with [EXPLICIT] and follow the [EXPLICIT] description above (genitals in frame, head out of frame, no || CHAR slots); the other frames show faces, undressing or embraces as usual.',
+                '18+ RULE: if this passage describes the sex act itself, exactly ONE frame of the page — whichever frame matches that moment (PANEL1, PANEL2, PANEL3 or PANEL4) — must start with [EXPLICIT] and follow the [EXPLICIT] description above (genitals in frame, head out of frame, no || CHAR slots); never put it into a thin wide strip or a tall narrow panel — choose a frame with a normal or big cell; the other frames show faces, undressing or embraces as usual.',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
                 ]),
             ]
@@ -10579,7 +10579,12 @@ const NNB_PAGE_LAYOUT_NAMES = [
     ['stripTop4', '4 кадра: широкий, полоса-деталь, два снизу'],
 ];
 // Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
-function nnbPickPageLayout(st, n, forStitch = false) {
+// Текст страницы описывает сам акт: откровенный кадр не должен попасть в узкую полосу (там его обрезает до неузнаваемости)
+const NNB_RU_SEX_ACT_RE = /(вход(ил|ит)\s+в\s+неё|вош[её]л\s+в\s+неё|в\s+неё,|взял\s+её|опустилась\s+на\s+него|оседлал[аи]?|языком|минет|член|кончи(л|ла|ть)|оргазм|трахал|двигал(ся|ась)\s+(в\s+ней|на\s+нём)|ласкал[аи]?\s+(её|его)\s+(языком|ртом)|взяла\s+его\s+в\s+рот)/i;
+function nnbLayoutHasStrip(l, n) {
+    return nnbStitchRectsPx(l.rects, n).some(r => nnbPanelShape(r) === 'strip');
+}
+function nnbPickPageLayout(st, n, forStitch = false, pageText = '') {
     if (n < 3) return null;
     const list = NNB_PAGE_LAYOUTS[n >= 4 ? 4 : 3];
     const wanted = String(settings().comicLayout || 'auto');
@@ -10587,7 +10592,11 @@ function nnbPickPageLayout(st, n, forStitch = false) {
     if (fixed) { if (st) st.lastPageLayout = fixed.id; return fixed; }
     const last = String(st?.lastPageLayout || '');
     // Склейка из отдельных кадров (NovelAI) не умеет косые границы
-    const pool = list.filter(l => l.id !== last && !(forStitch && l.id === 'slant3'));
+    let pool = list.filter(l => l.id !== last && !(forStitch && l.id === 'slant3'));
+    if (NNB_RU_SEX_ACT_RE.test(String(pageText || ''))) {
+        const noStrip = pool.filter(l => !nnbLayoutHasStrip(l, n));
+        if (noStrip.length) pool = noStrip;
+    }
     const pick = pool[Math.floor(Math.random() * pool.length)] || list[0];
     if (st) st.lastPageLayout = pick.id;
     return pick;
@@ -12201,7 +12210,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
     const framesN = Number(baseOpts.framesPerPage) === 4 ? 4 : 3;
     const isStitch = settings().imageSource === 'novelai' || !settings().comicOneImage;
     const noLayout = ['webtoon', 'yonkoma'].includes(String(baseOpts.styleId || ''));
-    const layouts = pages.map(() => (noLayout ? '' : (nnbPickPageLayout(st, framesN, isStitch)?.id || '')));
+    const layouts = pages.map(pg => (noLayout ? '' : (nnbPickPageLayout(st, framesN, isStitch, pg?.text || '')?.id || '')));
     const firstOpts = { ...baseOpts, chunkIndex: pages[0].index, chunkTotal: pages[0].total, chunkText: pages[0].text, pageLayoutId: '', batchAllText: pages.map(p => p.text).join('\n') };
     delete firstOpts.preparedRaw;
     let req = scenePromptRequest(st, mesId, camMode, forcedCast, whisper, firstOpts);
@@ -12304,7 +12313,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             if (isComicMode && comicOpts.stripMode && !preparedRaw && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) {
                 const nPre = Number(comicOpts.framesPerPage) === 4 ? 4 : 3;
                 const isStitchPre = settings().imageSource === 'novelai' || !settings().comicOneImage;
-                comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre)?.id || '';
+                comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre, comicOpts.chunkText || '')?.id || '';
             }
             const basePromptReq = scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
             let raw = '';
