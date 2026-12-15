@@ -2,7 +2,7 @@ const fs = require('fs');
 const head = fs.readFileSync(__dirname + '/t_q2.js', 'utf8').split('\n').slice(0, 12).join('\n');
 eval(head.replace(/const (src|lines|chunks)\b/g, 'var $1'));
 const d = 'C:/SillyTavern/data/default-user/chats/Брамм/';
-const rows = fs.readFileSync(d + fs.readdirSync(d).sort().pop(), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
+const rows = fs.readFileSync(process.env.NNB_CHAT || (d + fs.readdirSync(d).sort().pop()), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
 const st = JSON.parse(JSON.stringify(rows[0].chat_metadata.npc_notebook)); const chat = rows.slice(1);
 globalThis.SillyTavern = { getContext: () => ({ name1: 'Марен Дикая', name2: 'Брамм', chat, saveMetadata() {} }) };
 globalThis.settings = () => ({}); globalThis.extension_settings = {}; globalThis.logImageDiag = (a, b) => console.log('DIAG', a, String(b || '').slice(0, 200));
