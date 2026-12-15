@@ -1435,7 +1435,6 @@ const defaults = {
     leadDays: 3,
     ffButton: true,
     wardrobeImages: true,
-    accents: true,
     mesButtons: true,
     imageSource: '',
     imgApiBase: 'https://api.linkapi.ai/v1',
@@ -1623,7 +1622,6 @@ function store() {
     if (!st.intrigues) st.intrigues = [];
     if (!st.nextIntrigueId) st.nextIntrigueId = 1;
     if (st.direction.npcs === undefined) st.direction.npcs = true;
-    if (st.direction.spicyFriction === undefined) st.direction.spicyFriction = false;
     if (!st.npcs) st.npcs = [];
     if (!st.nextNpcId) st.nextNpcId = 1;
     if (st.direction.arcs === undefined) st.direction.arcs = true;
@@ -1656,10 +1654,8 @@ function store() {
             item.id = st.wardrobe.nextItemId++;
         }
     });
-    if (st.direction.autoBoxItems === undefined) st.direction.autoBoxItems = false;
     if (st.direction.notes === undefined) st.direction.notes = false;
     if (st.direction.rels === undefined) st.direction.rels = true;
-    if (st.direction.worldInject === undefined) st.direction.worldInject = true;
     if (st.direction.worldEvents === undefined) st.direction.worldEvents = true;
     if (st.worldProfile === undefined) st.worldProfile = null;
     if (!st.wallet || typeof st.wallet !== 'object') {
@@ -1672,11 +1668,7 @@ function store() {
     if (!Array.isArray(st.gacha.spins)) st.gacha.spins = [];
     if (!Array.isArray(st.gacha.choices)) st.gacha.choices = [];
     if (!st.gacha.nextChoiceId) st.gacha.nextChoiceId = 1;
-    if (st.direction.map === undefined) st.direction.map = false;
     if (st.direction.livingWorld === undefined) st.direction.livingWorld = false;
-    if (st.direction.shopMode === undefined) {
-        st.direction.shopMode = !!(st.worldProfile?.job && isShopOwnerJob(st.worldProfile.job)) || (st.wardrobe?.box || []).some(x => x.onCounter);
-    }
     if (!st.map || typeof st.map !== 'object') st.map = { places: [], current: null, nextId: 1, enteredAt: 0 };
     if (!Array.isArray(st.map.places)) st.map.places = [];
     if (st.mainCharCard === undefined) st.mainCharCard = null;
@@ -1684,13 +1676,6 @@ function store() {
     if (!st.nextTopicId) st.nextTopicId = 1;
     if (!Array.isArray(st.trends)) st.trends = [];
     if (!st.nextTrendId) st.nextTrendId = 1;
-    if (!st.home || typeof st.home !== 'object') {
-        st.home = { roomName: 'Уютная комната', styleDesc: '', baseEn: '', image: '', placed: [] };
-    }
-    if (!Array.isArray(st.home.placed)) st.home.placed = [];
-    if (!st.dynasty || typeof st.dynasty !== 'object') {
-        st.dynasty = { userFamily: '', charFamily: '', socialCircle: '' };
-    }
     if (!Array.isArray(st.neighborStories)) st.neighborStories = [];
     if (!Array.isArray(st.dreams)) st.dreams = [];
     if (typeof st.storySummary !== 'string') st.storySummary = '';
@@ -1953,58 +1938,6 @@ const INTIMATE_ACCENT_TAGS = [
     'Акцент на тактильности: волосы, шея, руки, дыхание',
 ];
 
-const DAILY_MOOD_OPTIONS = {
-    off: {
-        id: 'off',
-        short: '',
-        label: '⏸ Выключено (естественная реакция по ситуации без навязанного тонуса)',
-        desc: '',
-    },
-    warm: {
-        id: 'warm',
-        short: '☀️ В хорошем духе',
-        label: '☀️ В хорошем духе (тёплый и расположенный)',
-        desc: 'в хорошем расположении духа, открыт к теплу и общению, но сохраняет свой характер и собственное мнение',
-    },
-    edgy: {
-        id: 'edgy',
-        short: '⚡ На взводе',
-        label: '⚡ На взводе / устал (легко вспыхивает из-за мелочей)',
-        desc: 'сегодня уставший, немного на взводе и колючий: легко цепляется к бытовым мелочам, бурчит, отвечает резче обычного и не сглаживает углы за один пост',
-    },
-    jealous: {
-        id: 'jealous',
-        short: '👀 Ревнивый',
-        label: '👀 Ревнивый и собственнический (ищет подвох и чужие взгляды)',
-        desc: 'сегодня обострённо собственнический и подозрительный: ревниво замечает любое чужое внимание к {{user}}, её улыбки другим или недомолвки, легко вспыхивает ревностью и требует её внимания себе',
-    },
-    stubborn: {
-        id: 'stubborn',
-        short: '🪨 Упрямый',
-        label: '🪨 Упрямый и спорщицкий (стоит на своём из принципа)',
-        desc: 'сегодня в упрямом, заводном и спорщицком настроении: подкалывает, спорит из принципа по бытовым пустякам и ни за что не соглашается уступить первым',
-    },
-    sulky: {
-        id: 'sulky',
-        short: '🌧 Задетый',
-        label: '🌧 Задетый / недопонимание (держит прохладцу и ждёт шага)',
-        desc: 'чувствует себя немного задетым или неправильно понятым из-за недавней мелочи или двусмысленности: держит горделивую дистанцию и ждёт, пока {{user}} сама сделает шаг навстречу',
-    },
-};
-
-function parseDailyMoodValue(val) {
-    const v = String(val || '').toLowerCase().trim();
-    if (!v) return '';
-    if (/^(выкл|off|нет|none|-)$/i.test(v)) return 'off';
-    if (DAILY_MOOD_OPTIONS[v]) return v;
-    if (/взвод|устал|раздраж|колюч|нервн|резк/.test(v)) return 'edgy';
-    if (/ревн|собствен|подозр/.test(v)) return 'jealous';
-    if (/упрям|спор|принцип|вредн/.test(v)) return 'stubborn';
-    if (/задет|обид|недопоним|прохлад|дуется|хмур/.test(v)) return 'sulky';
-    if (/тепл|тёпл|хорош|споко|располож|добр/.test(v)) return 'warm';
-    return '';
-}
-
 function friendshipTierLabel(val) {
     const v = Number(val) || 0;
     if (v <= -50) return '⚡ Враги';
@@ -2087,12 +2020,7 @@ function ensureNpcScales(n, st) {
         else if (/игрив|весел|шутл|легк|обаятельн/.test(text)) n.bodyStyle = 'playful_tactile';
         else n.bodyStyle = 'soft_warm';
     }
-    if (typeof n.turnOns !== 'string') n.turnOns = '';
-    if (typeof n.turnOffs !== 'string') n.turnOffs = '';
     if (typeof n.appearanceEn !== 'string') n.appearanceEn = '';
-    if (typeof n.petPeeves !== 'string') n.petPeeves = '';
-    if (typeof n.jealousyTriggers !== 'string') n.jealousyTriggers = '';
-    if (!n.dailyMood || !DAILY_MOOD_OPTIONS[n.dailyMood]) n.dailyMood = 'off';
     if (typeof n.dream !== 'string') n.dream = '';
     if (typeof n.fear !== 'string') n.fear = '';
     if (typeof n.likes !== 'string') n.likes = '';
@@ -2200,7 +2128,7 @@ function nnbLatinTokensMatch(a, b) {
 const NNB_MC_DEFAULT_CARD_RE = /^Основной персонаж (?:карточки чата|истории \([^)]*\))\.$/;
 const NNB_MC_KEEP_KEYS = new Set(['appearanceEn', 'avatar', 'bodyStyle']); // то, что пользователь задаёт руками в «Карточке чата» (канон Danbooru, аватар)
 // то, что тег [SPARK…] в каждом ответе пишет прямо в «Карточку чата» — там оно свежее, чем в двойнике
-const NNB_MC_LIVE_KEYS = new Set(['status', 'spark', 'dailyMood']);
+const NNB_MC_LIVE_KEYS = new Set(['status', 'spark']);
 
 // Переносит всё из NPC-двойника в «Карточку чата». Двойник был «живой» копией: размышление писало в него
 // (findHeroOrNpc отдаёт NPC раньше карточки чата), поэтому его шкалы, статус, профиль и дневник новее.
@@ -2224,7 +2152,7 @@ function nnbMergeNpcIntoMainCard(st, mc, dup) {
             continue;
         }
         if (NNB_MC_LIVE_KEYS.has(k)) {
-            const mcHas = k === 'spark' ? Number(mc.spark) > 0 : k === 'dailyMood' ? (mc.dailyMood && mc.dailyMood !== 'off') : !empty(mc[k]);
+            const mcHas = k === 'spark' ? Number(mc.spark) > 0 : !empty(mc[k]);
             if (!mcHas) mc[k] = v;
             continue;
         }
@@ -2284,15 +2212,12 @@ function formatNpcScaleSummary(n, forThink = false) {
         const rel = isRomanticTarget(n)
             ? `${nnbTierWords(friendshipTierLabel(n.friendship))}; romantically — ${nnbTierWords(romanceTierLabel(n.romance))}`
             : nnbTierWords(friendshipTierLabel(n.friendship));
-        const moodObj = isRomanticTarget(n) && n.dailyMood && n.dailyMood !== 'off' ? DAILY_MOOD_OPTIONS[n.dailyMood] : null;
-        return `(internal, never put into the text) with {{user}}: ${rel}.${moodObj?.label ? ` Mood: ${nnbTierWords(moodObj.label)}.` : ''}`;
+        return `(internal, never put into the text) with {{user}}: ${rel}.`;
     }
     if (!isRomanticTarget(n)) {
         return `Отношение к {{user}}: ${n.friendship}/100 (${friendshipTierLabel(n.friendship)}).`;
     }
     const parts = [`Отношение к {{user}}: дружба ${n.friendship}/100 (${friendshipTierLabel(n.friendship)}), романтика ${n.romance}/100 (${romanceTierLabel(n.romance)}).`];
-    const moodObj = (n.dailyMood && n.dailyMood !== 'off') ? DAILY_MOOD_OPTIONS[n.dailyMood] : null;
-    if (moodObj && moodObj.label) parts.push(`Тонус: ${moodObj.label}.`);
     return parts.join(' ');
 }
 
@@ -2300,7 +2225,7 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
     const all = [];
     if (st) {
         const mc = ensureMainCharCard(st);
-        if (mc && (!st.worldProfile?.freeWorld || mc.locked || mc.romance > 0 || mc.friendship !== 10 || mc.status || mc.turnOns || mc.dream || mc.fear || mc.likes)) {
+        if (mc && (!st.worldProfile?.freeWorld || mc.locked || mc.romance > 0 || mc.friendship !== 10 || mc.status || mc.dream || mc.fear || mc.likes)) {
             all.push(mc);
         }
     }
@@ -2461,47 +2386,6 @@ function livingWorldOn(st) {
     return st?.direction?.livingWorld !== false;
 }
 
-function buildWorldProfileInjection(st) {
-    if (!st || st.direction?.worldInject === false) return '';
-    const wp = st.worldProfile;
-    const user = storyNames().user;
-    const parts = [];
-    if (wp) {
-        if (wp.home) parts.push(`— ${user}'s home: ${wp.home}.`);
-        if (wp.startVibe) parts.push(`— Starting point: ${wp.startVibe}.`);
-        if (wp.job) parts.push(`— ${user}'s job / occupation: ${wp.job}.`);
-        if (Array.isArray(wp.hobbies) && wp.hobbies.length) parts.push(`— ${user}'s hobbies: ${wp.hobbies.join(', ')}.`);
-        if (wp.wealth) parts.push(`— Means: ${wp.wealth}.`);
-        if (wp.pet && wp.pet !== 'Без питомца') parts.push(`— Pet: ${wp.pet}.`);
-        if (wp.freeWorld) {
-            const favs = (st.npcs || []).filter(n => n.favorite).map(n => n.name);
-            if (favs.length) {
-                parts.push(`— Open-world play: ${user}'s main focus and romantic/plot interest is now the favourite from the notebook (${favs.join(', ')}). The world stays alive and open to explore.`);
-            } else {
-                parts.push(`— Open-world play (no single starting favourite): don't handcuff ${user} to one character in every scene. Let ${user} explore the world freely, live her own life, talk to different people and meet potential love interests along the way.`);
-            }
-        } else if (wp.charRel && wp.charRel !== 'По первому сообщению чата') {
-            parts.push(`— Starting tie with the main character: ${wp.charRel}.`);
-        }
-    }
-    if (st.dynasty?.userFamily) parts.push(`— ${user}'s family: ${st.dynasty.userFamily}.`);
-    if (st.dynasty?.charFamily) parts.push(`— ${storyNames().char}'s family and close circle: ${st.dynasty.charFamily}.`);
-    if (st.dynasty?.socialCircle) parts.push(`— Social circle (neighbours, colleagues, acquaintances): ${st.dynasty.socialCircle}.`);
-    if (Array.isArray(st.home?.placed) && st.home.placed.length) {
-        const placedStr = st.home.placed.map(p => {
-            const it = (st.wardrobe?.box || []).find(x => x.id === p.itemId);
-            return it ? `«${it.title}» (${p.spot})` : '';
-        }).filter(Boolean).join(', ');
-        if (placedStr) parts.push(`— Keepsakes placed in ${user}'s room at home: ${placedStr}.`);
-    }
-    if (Array.isArray(st.trends) && st.trends.length) {
-        const trStr = st.trends.map(t => `«${t.title}» [${t.category}] (${t.desc})`).join('; ');
-        parts.push(`— 🔥 In fashion and trending in the city now: ${trStr}. IMPORTANT — NO POSITIVE BIAS FROM RELATIONSHIPS: any character's attitude to a trend depends ONLY on their personality, taste, scepticism, pragmatism or hidden weaknesses, NOT on whether they are friend or foe! A close friend or the favourite may well laugh at the hype and call it a silly waste of money, while a gloomy sceptic, a rival or a strict character may turn out to be a secret fan.`);
-    }
-    if (!parts.length) return '';
-    return `[Profile of the world, surroundings and the character (${user}) — story canon:\n` + parts.join('\n') + ']';
-}
-
 function buildEphemeralWorldEventsInjection(st) {
     if (!st || st.direction?.worldEvents === false) return '';
     const parts = [];
@@ -2516,12 +2400,11 @@ function buildEphemeralWorldEventsInjection(st) {
     return parts.join('\n');
 }
 
-function buildLivingWorldInjection(st, includeWorldProfile = true) {
-    const profBlock = includeWorldProfile ? buildWorldProfileInjection(st) : '';
-    if (!st || !livingWorldOn(st)) return profBlock;
+function buildLivingWorldInjection(st) {
+    if (!st || !livingWorldOn(st)) return '';
     const len = ctx().chat?.length ?? 0;
     const names = storyNames();
-    const curPlace = mapOn(st) && st.map?.current ? st.map.places.find(p => p.id === st.map.current) : null;
+    const curPlace = st.map?.current ? st.map.places.find(p => p.id === st.map.current) : null;
     const justEntered = curPlace && (st.map.enteredAt === undefined || len - st.map.enteredAt <= 1);
     const compRule = '';
     let lwBlock = '';
@@ -2534,7 +2417,7 @@ ${locLine}On entering, weave 1–2 lively details or points of interest from the
     } else {
         lwBlock = '';
     }
-    return [profBlock, lwBlock].filter(Boolean).join('\n\n');
+    return lwBlock;
 }
 
 function buildActionPromptsInjection() {
@@ -3085,7 +2968,7 @@ function nnbDirectorSceneBrief(st, note, tech) {
     L.push(`Pace: ${note.pace || "don't close the scene in one post — let it unfold over several replies, leaving room for the player's reactions"}`);
     if (note.link) L.push(`Bridge: ${note.link}`);
     if ((note.beats || []).length) {
-        L.push('Scene beats and required accents:');
+        L.push('Scene beats and required details:');
         note.beats.forEach((b, i) => L.push(`${i + 1}. ${b}`));
     } else L.push(`Scene: ${note.text}`);
     if (note.avoid) L.push(`Avoid: ${note.avoid}`);
@@ -3341,8 +3224,6 @@ ${st.storySummary.trim()}]`
         // 2) Активный фокус сцены (Время, Локация, Наряд, Герои в сцене, Арки, Задумки, Интриги) остаётся на рабочей глубине s.depth у конца чата.
         const staticBlocks = [];
         if (summaryBlock) staticBlocks.push(summaryBlock);
-        const worldProfStatic = buildWorldProfileInjection(st);
-        if (worldProfStatic) staticBlocks.push(worldProfStatic);
         const timeStatic = st.direction.time ? buildTimeInjection(st, 'static') : '';
         if (timeStatic) staticBlocks.push(timeStatic);
         if (linesBlock) staticBlocks.push(linesBlock);
@@ -3365,7 +3246,7 @@ ${st.storySummary.trim()}]`
             Number(s.role) || 0,
         );
 
-        const dynamicLiving = [buildLivingWorldInjection(st, false), buildEphemeralWorldEventsInjection(st)].filter(Boolean).join('\n\n');
+        const dynamicLiving = [buildLivingWorldInjection(st), buildEphemeralWorldEventsInjection(st)].filter(Boolean).join('\n\n');
         const dynamicWard = [wardrobeInjection(st, 'dynamic'), gachaInjection(st, 'dynamic')].filter(Boolean).join('\n\n');
         const dynamicTime = st.direction.time ? [buildTimeInjection(st, 'dynamic'), s.events ? buildHolidayInjection(st) : ''].filter(Boolean).join('\n\n') : '';
         const dynamicBlocks = [];
@@ -4067,85 +3948,19 @@ function parseAndApply(raw, st = store()) {
         if (applyTimeCommand(st, line, res)) continue;
         if (st.direction.time && applyEventCommand(st, line, res)) continue;
 
-        const mdItem = line.match(/^DROP_?ITEM\s*[:：—–-]\s*(.+)$/i);
-        if (mdItem) {
-            if (st.wardrobe && Array.isArray(st.wardrobe.box)) {
-                const targetTitle = mdItem[1].trim().replace(/^[«"']|[»"'\]]$/g, '').toLowerCase();
-                if (targetTitle) {
-                    st.wardrobe.box = st.wardrobe.box.filter(x => x.onCounter || x.title.toLowerCase() !== targetTitle);
-                }
-            }
-            continue;
-        }
-
-        const mi = line.match(/^ITEM\s*(?:\[([^\]]{1,30})\])?\s*[:：—–-]\s*(.+)$/i);
-        if (mi) {
-            if (st.wardrobe && Array.isArray(st.wardrobe.box) && st.direction?.autoBoxItems === true) {
-                const rawBody = mi[2].trim().replace(/\]$/, '');
-                let t = '', desc = '', en = '', origin = '';
-                if (rawBody.includes('|')) {
-                    const parts = rawBody.split('|').map(x => x.trim());
-                    t = (parts[0] || '').replace(/^[«"]|[»"]$/g, '');
-                    if (parts.length >= 4) {
-                        desc = parts[1] || '';
-                        en = parts[2] || '';
-                        origin = parts.slice(3).join(' | ');
-                    } else if (parts.length === 3) {
-                        const p1En = /[a-zA-Z]{3,}/.test(parts[1]) && !/[а-яА-ЯёЁ]/.test(parts[1]);
-                        const p2En = /[a-zA-Z]{3,}/.test(parts[2]) && !/[а-яА-ЯёЁ]/.test(parts[2]);
-                        if (p1En) {
-                            en = parts[1];
-                            origin = parts[2];
-                        } else if (p2En) {
-                            desc = parts[1];
-                            en = parts[2];
-                        } else {
-                            desc = parts[1];
-                            origin = parts[2];
-                        }
-                    } else if (parts.length === 2) {
-                        desc = parts[1] || '';
-                    }
-                } else {
-                    const [titlePart, ...rest] = rawBody.split(/\s[—–-]\s/);
-                    t = (titlePart || '').trim().replace(/^[«"]|[»"]$/g, '');
-                    origin = rest.join(' — ').trim();
-                }
-                const fullCheckStr = `${t} ${desc} ${origin}`.toLowerCase();
-                const isKeeperItem = /духи|парфюм|аромат|флакон|кольц|серьг|кулон|брош|браслет|ожерел|колье|подвеск|часы|заколк|гребн|шарф|платок|сумоч|сумк|клатч|медальон|цепочк|книг|дневник|ключ|письм|карт|шкатулк|статуэтк|свеч|зеркал|артефакт|талисман|амулет|фоторамк|картин|ваз|пластинк|игрушк|брелок|значок/i.test(fullCheckStr);
-                const isFoodOrGivenAway = (!isKeeperItem && /(шоколад|карамел|конфет|леденец|леденц|мармелад|зефир|печень|пирожн|торт|булочк|круассан|хлеб|бутерброд|сэндвич|пицц|суп|салат|мяс|рыб|яблок|груш|апельсин|мандарин|ягод|фрукт|морожен|жвачк|вафл|чипс|орех|фундук|кофе|какао|чай|сок|лимонад|вода|молоко|вино|пиво|сигарет|салфетк|одноразов|(?:^|[^а-яё])чек(?=[^а-яё]|$)|тарелк|чашк|стакан)/i.test(fullCheckStr))
-                    || /(отдал[аи]?|раздал[аи]?|угостил[аи]?|съел[аи]?|выпил[аи]?|выбросил[аи]?|подарил[аи]? детям|отдали детям)/i.test(fullCheckStr);
-                if (t && !isFoodOrGivenAway && !st.wardrobe.box.some(x => x.title.toLowerCase() === t.toLowerCase()) && st.wardrobe.box.length < 50) {
-                    const kindStr = `${mi[1] || ''} ${t}`;
-                    const resolvedKind = findKind(kindStr) !== 'find' ? findKind(kindStr) : (mi[1] ? accentKind(mi[1]) : 'find');
-                    const newItem = {
-                        id: st.wardrobe.nextItemId++,
-                        kind: resolvedKind,
-                        title: t,
-                        desc: desc || '',
-                        en: en || '',
-                        origin: origin || 'получено по сюжету',
-                        onCounter: false,
-                        at: len,
-                    };
-                    st.wardrobe.box.push(newItem);
-                    (res.items = res.items || []).push(t);
-                    (res.newBoxItems = res.newBoxItems || []).push(newItem);
-                }
-            }
-            continue;
-        }
+        // Старые команды авто-шкатулки игнорируются и не меняют сохранённые вещи.
+        if (/^(?:DROP_?ITEM|ITEM)(?:\b|\s*\[)/i.test(line)) continue;
         const mp = line.match(/^MAP\s*[:：—–-]\s*(.+)$/i);
         if (mp) {
-            if (st.direction.map) { const pl = addPlace(st, mp[1], 'story'); if (pl) (res.places = res.places || []).push(pl.title); }
+            { const pl = addPlace(st, mp[1], 'story'); if (pl) (res.places = res.places || []).push(pl.title); }
             continue;
         }
         const mh = line.match(/^HERE\s*[:：—–-]\s*(.+)$/i);
         if (mh) {
             // место ведёт шапка поста — если она совпала с местом на карте; иначе (шапка на другом языке и т.п.) слушаем HERE
-            if (st.direction.map && nnbHeaderMode(st) && st.time?.headerSeen?.location && st.map.current) continue;
-            if (st.direction.map && /^(?:нигде|нет|—|-|none|не на карте)(?![а-яёa-z])/i.test(mh[1].trim())) { st.map.current = null; continue; }
-            if (st.direction.map) {
+            if (nnbHeaderMode(st) && st.time?.headerSeen?.location && st.map.current) continue;
+            if (/^(?:нигде|нет|—|-|none|не на карте)(?![а-яёa-z])/i.test(mh[1].trim())) { st.map.current = null; continue; }
+            {
                 const pl = findPlace(st, mh[1].split('|')[0]);
                 if (pl && st.map.current !== pl.id) {
                     st.map.current = pl.id;
@@ -4378,22 +4193,6 @@ function parseAndApply(raw, st = store()) {
                     ensureNpcScales(n, st);
                     const parts = m[2].split('|').map(x => x.trim());
                     parts.forEach(p => {
-                        const km = p.match(/^(цепляет|ключи|нравится|turnons?)\s*[=:]\s*(.+)$/i);
-                        if (km && (!n.turnOns || n._allowOverwriteKeys)) { n.turnOns = km[2].trim().replace(/\]$/, ''); return; }
-                        const om = p.match(/^(охлаждает|отталкивает|стоп|turnoffs?)\s*[=:]\s*(.+)$/i);
-                        if (om && (!n.turnOffs || n._allowOverwriteKeys)) { n.turnOffs = om[2].trim().replace(/\]$/, ''); return; }
-                        const pm = p.match(/^(заноза|упрямство|пунктик|раздражает|быт|petpeeves?)\s*[=:]\s*(.+)$/i);
-                        if (pm && (!n.petPeeves || n._allowOverwriteKeys)) { n.petPeeves = pm[2].trim().replace(/\]$/, ''); return; }
-                        const jm = p.match(/^(ревность|собственничество|ревнует|jealousy)\s*[=:]\s*(.+)$/i);
-                        if (jm && (!n.jealousyTriggers || n._allowOverwriteKeys)) { n.jealousyTriggers = jm[2].trim().replace(/\]$/, ''); return; }
-                        const mm = p.match(/^(тонус|настроение|нога|mood)\s*[=:]\s*(.+)$/i);
-                        if (mm) {
-                            if (n.dailyMood !== 'off') {
-                                const parsedMood = parseDailyMoodValue(mm[2]);
-                                if (parsedMood) n.dailyMood = parsedMood;
-                            }
-                            return;
-                        }
                         const gm = p.match(/^(?:зелёный_?свет|зеленый_?свет|свет)\s*[=:]\s*(.+)$/i);
                         if (gm) {
                             const gv = gm[1].toLowerCase();
@@ -4679,7 +4478,6 @@ function report(res, manual, raw) {
     if (res.events) parts.push(`📖 в дневник: ${res.events.length}`);
     if (res.bdays) parts.push(`🎂 дни рождения: ${res.bdays.join(', ')}`);
     if (res.outfit && store().direction.wardrobe) parts.push('👗 пора выбрать наряд');
-    if (res.items) parts.push(`🎁 в шкатулку: ${res.items.join(', ')}`);
     if (res.places) parts.push(`🗺 на карте: ${res.places.join(', ')}`);
     if (res.outfitDone && store().direction.wardrobe) parts.push('🎭 образ отыгран');
     holidaySummary(res).forEach(x => parts.push(escapeHtml(x)));
@@ -5291,7 +5089,7 @@ const ACCENT_KINDS = {
     accessory: { icon: '💍', name: 'аксессуар' },
     find: { icon: '🎴', name: 'находка' },
 };
-// вещь из находок: украшения и духи годятся в штрихи, остальное — просто находка
+// Классификация находок для шкатулки.
 function findKind(title) {
     const w = String(title || '').toLowerCase();
     if (/дух|парфюм|аромат|perfume/.test(w)) return 'perfume';
@@ -5299,44 +5097,14 @@ function findKind(title) {
     if (/кольц|колечк|перстен|серьг|серёж|кулон|брош|браслет|ожерел|колье|подвеск|часы|часики|заколк|гребн|шарф|платок|сумоч|сумк|клатч|рюкзак|ленточк|бусы|медальон|цепочк|обув|туфл|ботильон|сапог|сапожк|ботинк|кроссовк|босоножк|лофер|кед|балетк|шляп|берет|перчатк|очк|ремень|пояс/.test(w)) return 'accessory';
     return 'find';
 }
-// ===================== 💰 Кошелёк и 🏪 Прилавок лавки =====================
-function detectCurrencyForPlace(countryCode, countryName = '', city = '') {
-    if (countryCode === 'UK') return '£';
-    if (countryCode === 'US') return '$';
-    if (countryCode === 'JP') return '¥';
-    if (countryCode === 'RU') return '₽';
-    const t = `${countryName} ${city}`.toLowerCase();
-    if (/коре|сеул/.test(t)) return '₩';
-    if (/франц|париж|итал|рим|испан|барселон|герман|берлин|австр|вен|европ/.test(t)) return '€';
-    if (/ чехи|праг/.test(t)) return 'крон';
-    if (/авторск|фэнтез|королевств|маги|импери/.test(t)) return 'золотых';
-    return '$';
-}
+// ===================== 💰 Кошелёк =====================
 
-function currencyScale(cur) {
-    if (cur === '₽') return 100;
-    if (cur === '¥' || cur === '₩') return 150;
-    if (cur === 'золотых') return 0.35;
-    if (cur === 'крон') return 25;
-    return 1;
-}
 
-function roundNicePrice(val, cur) {
-    const n = Math.max(1, Math.round(val));
-    if (cur === '₽' || cur === '¥' || cur === '₩') {
-        return Math.max(50, Math.round(n / 50) * 50);
-    }
-    return n;
-}
 
-function startingBalanceForWealth(wealthStr, cur) {
-    const w = String(wealthStr || '').toLowerCase();
-    const scale = currencyScale(cur);
-    let base = 1200;
-    if (/впритык|копит|бедн|скромн/.test(w)) base = 180;
-    else if (/обеспечен|богат|ни в чём/.test(w)) base = 7500;
-    return roundNicePrice(base * scale, cur);
-}
+
+
+
+
 
 function formatMoney(amount, st) {
     const cur = st?.wallet?.currency || '£';
@@ -5359,47 +5127,22 @@ function parsePriceNumber(priceStr) {
     return Number.isFinite(value) ? Math.max(0, Math.round(value)) : 0;
 }
 
-function autoBasePrice(x, st) {
-    if (x.buyPrice && x.buyPrice > 0) return x.buyPrice;
-    const parsed = parsePriceNumber(x.price);
-    if (parsed > 0) return parsed;
-    const cur = st?.wallet?.currency || '£';
-    const scale = currencyScale(cur);
-    const rarBase = { common: 18, rare: 55, epic: 140, legendary: 380 }[x.rarity || 'common'] || 25;
-    return roundNicePrice(rarBase * scale, cur);
-}
 
-function calcAutoSellPrice(x, st, mult = 1.5) {
-    const cur = st?.wallet?.currency || '£';
-    const base = autoBasePrice(x, st);
-    return roundNicePrice(base * mult, cur);
-}
 
-function ensureCounterPrice(x, st) {
-    if (!x.buyPrice) x.buyPrice = parsePriceNumber(x.price) || autoBasePrice(x, st);
-    if (!x.marginMult) x.marginMult = 1.5;
-    if (!x.sellPrice || x.sellPrice <= 0) {
-        x.sellPrice = calcAutoSellPrice(x, st, x.marginMult);
-    }
-}
 
-function shopModeOn(st) {
-    return !!st?.direction?.shopMode;
-}
 
-function shopCounterItems(st) {
-    if (!shopModeOn(st)) return [];
-    return (st?.wardrobe?.box || []).filter(x => !!x.onCounter);
-}
+
+
+
+
+
 
 function personalBoxItems(st) {
-    return (st?.wardrobe?.box || []).filter(x => !x.onCounter && !x.giftedTo);
+    return (st?.wardrobe?.box || []).filter(x => !x.giftedTo);
 }
 
-// в штрихи годится только личное из шкатулки (не товары на прилавке!)
-function wearableBox(st) {
-    return personalBoxItems(st);
-}
+// Личные вещи шкатулки.
+
 function accentKind(word) {
     const w = String(word || '').toLowerCase();
     if (/дух|парфюм|аромат|perfume/.test(w)) return 'perfume';
@@ -5408,12 +5151,7 @@ function accentKind(word) {
     if (/камен|камн|талисман|амулет|кристалл|stone/.test(w)) return 'stone';
     return 'accessory';
 }
-function accentsOn(st) {
-    return !!settings().accents && !!st?.direction?.wardrobe;
-}
-function boxList(st, all = false) {
-    return (all ? personalBoxItems(st) : wearableBox(st)).map(x => `${ACCENT_KINDS[x.kind]?.icon || '🎁'} ${x.title}${x.origin ? ` (${x.origin})` : ''}`).join('; ');
-}
+
 
 function buildWardrobeSection(st) {
     if (!st?.wardrobe) return '';
@@ -5423,17 +5161,12 @@ function buildWardrobeSection(st) {
     if (st.direction?.wardrobe) {
         if (w.active?.status === 'worn') {
             const look = w.active.look;
-            parts.push(`Wardrobe. {{user}}'s outfit: «${look.title}»${w.active.accent ? ` + ${w.active.accent.title}` : ''}${w.active.occasion ? ` (for: ${w.active.occasion})` : ''}.
+            parts.push(`Wardrobe. {{user}}'s outfit: «${look.title}»${w.active.occasion ? ` (for: ${w.active.occasion})` : ''}.
 OUTFITDONE — if the scene the outfit was chosen for is over or {{user}} has already changed clothes.`);
         } else if (!w.active) {
             const recent = w.history.slice(-3).map(h => h.occasion).filter(Boolean).join('; ');
             parts.push(`Wardrobe. If {{user}}'s outfit matters in the next scene or soon in the plot (a date, a party, a holiday, dinner with family, an important meeting, an interview) and no look has been chosen for it yet — OUTFIT: the occasion in Russian (short, e.g. «ужин у родителей на День благодарения»). Only when the outfit really matters.${recent ? ` Looks were recently chosen for: ${recent}.` : ''}`);
         }
-    }
-    if ((st.direction?.wardrobe || st.direction?.gacha || accentsOn(st)) && st.direction?.autoBoxItems === true) {
-        parts.push(`{{user}}'s keepsake box: ${w.box.length ? boxList(st, true) : '(empty)'}.
-Rules: put into ITEM ONLY lasting meaningful things that stayed with {{user}} (jewellery, perfume, accessories, books, keys, letters, artefacts). NEVER food/drinks/rubbish or things already eaten, given away or lost (for those write DROP_ITEM: exact name).
-Format: ITEM [духи|аксессуар|украшение|находка]: name in Russian | 1 phrase in Russian | 5–10 words in English, no people | where the item came from (Russian).`);
     }
     return parts.join('\n');
 }
@@ -5490,8 +5223,7 @@ function nnbAutoRetireStaleOutfit(st) {
     const entry = {
         occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects,
         result: `Образ снят автоматически: ${reason}.`,
-        others: [], accent: a.accent ? { kind: a.accent.kind, title: a.accent.title, effects: a.accent.effects || '', origin: a.accent.origin || '' } : null,
-        otherAccents: [], image: a.image || '', date: st.time?.date || '', stimuli: 0, auto: true,
+        others: [], image: a.image || '', date: st.time?.date || '', stimuli: 0, auto: true,
     };
     pushWardrobeHistory(st, entry);
     st.wardrobe.active = null;
@@ -5513,25 +5245,17 @@ function wardrobeInjection(st, mode = 'all') {
     } else if (a?.status === 'worn') {
         const look = a.look;
         const wornAge = Math.max(0, (ctx().chat?.length ?? 0) - (a.at || 0));
-        const acList = Array.isArray(a.selectedAccents) && a.selectedAccents.length ? a.selectedAccents : (a.accent ? [a.accent] : []);
         if (wornAge <= 2) {
             if (mode !== 'static') {
                 const effects = look.effects
                     ? `Hidden consequences of this choice (show them once at the meeting, don't repeat in every post): ${look.effects}.`
                     : 'Characters may notice the new outfit at the start of the meeting.';
                 let text = `[${user}'s outfit${a.occasion ? ` (${a.occasion})` : ''}: ${String(look.desc || '').replace(/[.\s]+$/, '')}. The outfit has no name — never write a name in quotes. ${effects}`;
-                acList.forEach(ac => {
-                    const k = ACCENT_KINDS[ac.kind] || ACCENT_KINDS.accessory;
-                    text += `\nFinishing touch (${k.name}): «${ac.title}»${ac.desc ? ` — ${String(ac.desc).replace(/[.\s]+$/, '')}` : ''}${ac.origin ? ` (${ac.origin})` : ''}.`;
-                    if (ac.effects) text += ` Hidden consequences: ${ac.effects}.`;
-                    if (ac.kind === 'perfume') text += ' The scent can only be noticed up close.';
-                });
                 out.push(text + ']');
             }
         } else if (mode !== 'dynamic') {
             // Название наряда из гардероба — служебное: если его давать в постоянной подсказке, модель вставляет «Название» в каждый пост
-            const acDescs = acList.map(ac => String(ac.desc || ac.title || '').replace(/[.\s]+$/, '')).filter(Boolean).join('; ');
-            out.push(`[What ${user} is wearing now (reference only, everyone has already seen it): ${String(look.desc || '').replace(/[.\s]+$/, '')}${acDescs ? `; details: ${acDescs}` : ''}. Don't describe ${user}'s clothes again and don't mention them without a direct reason in the scene; the outfit has no name — no names in quotes.]`);
+            out.push(`[What ${user} is wearing now (reference only, everyone has already seen it): ${String(look.desc || '').replace(/[.\s]+$/, '')}. Don't describe ${user}'s clothes again and don't mention them without a direct reason in the scene; the outfit has no name — no names in quotes.]`);
         }
     }
     if (mode === 'static') {
@@ -5544,11 +5268,6 @@ function wardrobeInjection(st, mode = 'all') {
     const equipped = mode === 'dynamic' ? [] : personalBoxItems(st).filter(x => (st.wardrobe.equipped || []).includes(x.id));
     if (equipped.length) {
         out.push(`[${user} has with her: ${equipped.map(x => `«${x.title}»`).join(', ')} — mention only when there is a direct reason.]`);
-    }
-    const counter = shopCounterItems(st);
-    if (counter.length) {
-        counter.forEach(x => ensureCounterPrice(x, st));
-        out.push(`[🏪 ${user}'s shop counter — goods FOR SALE to visitors (${user}'s personal items from her own box are NOT for sale!): ${counter.map(x => `«${x.title}» — price tag: ${formatMoney(x.sellPrice, st)}${x.desc ? ` (${x.desc})` : ''}${x.hook ? ` [the item's story: ${x.hook}]` : ''}`).join('; ')}. Visitors and NPCs may look at these goods, ask about them, haggle and buy them. When a visitor or NPC buys an item from the counter in your reply, add the hidden tag <!--SOLD: exact item name--> at the very end of the reply — the plugin removes the item from the counter and credits the money to ${user}'s wallet.]`);
     }
     if (st.wallet && typeof st.wallet.balance === 'number') {
         out.push(`[💰 ${user}'s wallet: ${formatMoney(st.wallet.balance, st)} now.]`);
@@ -5615,95 +5334,11 @@ function lookThumb(item, width = '88px', height = '126px') {
     return el;
 }
 
-function getActiveAccents(st) {
-    const a = st?.wardrobe?.active;
-    if (!a || a.status !== 'worn') return [];
-    if (Array.isArray(a.selectedAccents) && a.selectedAccents.length) return a.selectedAccents;
-    return a.accent ? [a.accent] : [];
-}
 
-async function toggleClosetAccent(st, boxItem) {
-    if (!st || !boxItem) return;
-    if (!st.wardrobe.active || st.wardrobe.active.status !== 'worn') {
-        const first = (st.wardrobe.closet || [])[0] || {
-            title: 'Повседневный образ',
-            desc: 'Обычная повседневная одежда по сезону',
-            category: 'Повседневный',
-        };
-        st.wardrobe.active = {
-            occasion: first.category || 'Повседневный',
-            look: { ...first },
-            options: [first],
-            accents: [],
-            selectedAccents: [],
-            status: 'worn',
-            wornPlace: nnbCurrentLocationText(st),
-            at: ctx().chat?.length ?? 0,
-            date: st.time?.date || '',
-        };
-    }
-    const a = st.wardrobe.active;
-    if (!Array.isArray(a.selectedAccents)) {
-        a.selectedAccents = a.accent ? [a.accent] : [];
-    }
-    const idx = a.selectedAccents.findIndex(x => x.title.toLowerCase() === boxItem.title.toLowerCase());
-    if (idx >= 0) {
-        a.selectedAccents.splice(idx, 1);
-        a.accent = a.selectedAccents[0] || null;
-        await commit();
-        toastr.info(`Штрих «${escapeHtml(boxItem.title)}» снят`, 'Штрихи к образу', { escapeHtml: false });
-        return;
-    }
-    const entry = {
-        id: boxItem.id,
-        kind: boxItem.kind === 'find' ? 'accessory' : boxItem.kind,
-        title: boxItem.title,
-        desc: boxItem.desc || '',
-        origin: boxItem.origin || '',
-        image: boxItem.image || '',
-        crop: boxItem.crop || null,
-        imageLayout: boxItem.imageLayout || null,
-        isSingleImage: !!boxItem.isSingleImage,
-        effects: boxItem.effects || '',
-        fromBox: true,
-    };
-    if (entry.kind === 'perfume') {
-        a.selectedAccents = a.selectedAccents.filter(x => x.kind !== 'perfume');
-        a.selectedAccents.unshift(entry);
-    } else {
-        const nonPerfumes = a.selectedAccents.filter(x => x.kind !== 'perfume');
-        if (nonPerfumes.length >= 3) {
-            const oldest = nonPerfumes[0];
-            a.selectedAccents = a.selectedAccents.filter(x => x !== oldest);
-        }
-        a.selectedAccents.push(entry);
-    }
-    a.accent = a.selectedAccents[0] || null;
-    await commit();
-    toastr.success(`Выбран штрих: «${escapeHtml(entry.title)}»`, 'Штрихи к образу', { escapeHtml: false });
-}
 
-async function generateStarterAccentsOnly() {
-    const st = store();
-    if (!st) return;
-    const names = storyNames();
-    const sName = st.time?.date ? season(st.time.date).name : 'осень';
-    await withBusy('Создаём 5 духов и 5 аксессуаров…', async s2 => {
-        const prompt = `[OOC: Roleplay paused. Come up with, for ${names.user} (season: ${sName}) 5 perfume options and 5 stylish accessories/jewellery for the wardrobe.
-Reply with exactly 10 lines, no explanations (names and descriptions in Russian):
-PERF_ITEM: perfume name | description of the scent in 1 sentence | short English description of how the bottle looks (elegant glass perfume bottle...)
-(5 PERF_ITEM lines)
-ACC_ITEM: accessory name | description of the jewellery, watch, scarf or handbag in 1 sentence | short English description of how the item looks (vintage silver locket...)
-(5 ACC_ITEM lines)]`;
-        const raw = await quietGenerate(prompt);
-        applyWorldCreationResult(s2, s2.worldProfile || {}, raw);
-        if (wantImages() && canDrawScene()) {
-            await drawWorldStarterVisuals(s2, false);
-        }
-        await commit();
-    });
-    toastr.success('5 духов и 5 аксессуаров добавлены в гардероб!', 'Гардероб');
-}
+
+
+
 
 // Единые правила стиля для ЛЮБОГО подбора нарядов — героини (образы, стартовый шкаф) и NPC.
 // Раньше у NPC было «not generic, что он правда носил бы», а у героини — только «от уютного до яркого», и её образы выходили блёклыми.
@@ -5726,7 +5361,6 @@ function wardrobePrompt(st, occasion, exclude = []) {
     const avoid = [...new Set([...exclude.map(x => `«${x}»`), ...recent, ...closetTitles])];
     const favs = (st.npcs || []).filter(n => n.favorite).map(n => n.name);
     const images = wantImages();
-    const accents = accentsOn(st);
     const rawPersona = ctx().powerUserSettings?.persona_description || ctx().extensionSettings?.persona?.description || '';
     const cleanPersona = rawPersona ? ctx().substituteParams(String(rawPersona)).replace(/\s+/g, ' ').trim().slice(0, 900) : '';
     const customAppEn = st?.wardrobe?.customAppearanceEn ? String(st.wardrobe.customAppearanceEn).trim() : '';
@@ -5748,18 +5382,10 @@ function wardrobePrompt(st, occasion, exclude = []) {
         `Suggest 5 different looks for ${names.user}: from calm and cosy to bold and striking. Take into account the looks, personality and taste of ${names.user} (from the Persona profile), the weather, season, occasion and who will be there.`,
         nnbOutfitStyleRules(names.user),
         (Array.isArray(st.trends) && st.trends.length)
-            ? `🔥 FASHION AND SEASON TRENDS: trending in the city now: ${st.trends.map(tr => `«${tr.title}» [${tr.category}] (${tr.desc})`).join('; ')}. Make sure that 1–2 of the suggested outfits (LOOK) and at least 1 finishing touch (ACCENT) play on or include the current season trends (mention in the description that it is a season trend, and write in EFFECT the characters' lively reaction depending on their taste and personality)!`
+            ? `🔥 FASHION AND SEASON TRENDS: trending in the city now: ${st.trends.map(tr => `«${tr.title}» [${tr.category}] (${tr.desc})`).join('; ')}. Make sure that 1–2 of the suggested outfits (LOOK) play on or include the current season trends (mention in the description that it is a season trend, and write in EFFECT the characters' lively reaction depending on their taste and personality)!`
             : '',
         'For each look invent hidden consequences — how specific characters will react to it. The player won\'t see them until the scene is over. Consequences differ between looks: no look pleases everyone and no look pleases no one. Reactions stay in character and in the spirit of the genre.',
     ];
-    if (accents) {
-        lines.push(`Also suggest 4 finishing touches — perfume, make-up, an accessory (jewellery, handbag, watch, scarf, hairpin etc.) and a small thing in the handbag. ${wearableBox(st).length ? `An item from the keepsake box of ${names.user}: ${boxList(st)} may be used — especially if it fits.` : ''}
-— Perfume works in the scene and through memory: the scent is noticed up close, it reminds of something, it may become tied to this evening.
-— Make-up — how ${names.user} looks in the face: bold lipstick, light glitter, eyeliner, «almost no make-up». It changes how people look at her in this scene.
-— An accessory is a detail that catches the eye and the conversation; a gift worn in front of the giver will surely be noticed.
-— A small thing in the handbag is something to take out mid-scene: candies, an old ticket, a notebook, a plaster, a photo, a key. It is a plot hook: somewhere it comes in handy, falls out or raises a question.
-The touches have hidden consequences too, different in meaning.`);
-    }
     if (images) {
         if (settings().imgPromptWriterNote?.trim()) {
             lines.push(`The author's instruction for the English descriptions for the artist (APPEARANCE and EN): ${settings().imgPromptWriterNote.trim()}`);
@@ -5774,12 +5400,6 @@ The touches have hidden consequences too, different in meaning.`);
         lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle — 1–2 sentences');
     }
     lines.push('EFFECT: Name (+): how they will react; Name (−): how they will react');
-    if (accents) {
-        lines.push(images ? 'Then three lines per touch:' : 'Then two lines per touch:');
-        lines.push('ACCENT: духи|макияж|аксессуар|мелочь | name | description in one sentence');
-        if (images) lines.push('EN: the same item briefly in English for the artist: for perfume — the bottle (perfume bottle); for make-up — the make-up on the persona\'s face in close-up (e.g.: close-up beauty portrait of face, natural nose and facial proportions, wearing soft warm eyeshadow and wine-tinted lips, glasses); for an accessory — the jewellery or object; for the small thing — a small item');
-        lines.push('EFFECT: consequences — who reacts how; for the small thing — when and how it will surface in the scene');
-    }
     return lines.filter(Boolean).join('\n') + ']';
 }
 
@@ -6840,10 +6460,10 @@ function sheetPrompt(a, layout) {
         looks.map((o, i) => `${pos[i]} from the left wearing ${o.en || o.title}`).join('; ') + ', no text, no captions');
 }
 
-// Состояние рисования: отдельно для образов и для штрихов
-const drawingKind = { looks: false, accents: false, gacha: false };
-const drawWaitersOf = { looks: new Set(), accents: new Set(), gacha: new Set() };
-const PIC_FIELDS = { looks: ['image', 'imageFailed'], accents: ['accentImage', 'accentImageFailed'], gacha: ['image', 'imageFailed'] };
+// Состояние рисования образов и находок.
+const drawingKind = { looks: false, gacha: false };
+const drawWaitersOf = { looks: new Set(), gacha: new Set() };
+const PIC_FIELDS = { looks: ['image', 'imageFailed'], gacha: ['image', 'imageFailed'] };
 const activeOf = (kind, st = store()) => (kind === 'gacha' ? st?.gacha?.active : st?.wardrobe?.active);
 
 // orient: 'portrait' | 'landscape' — размер для сайта картинок и подсказка в тексте для остальных
@@ -6913,41 +6533,13 @@ async function drawPicture(prompt, refs, orient = 'landscape') {
 // предметы рисуем в том же духе, что и образы: иллюстрация, а не фото
 const ITEM_STYLE = 'semi-realistic anime illustration, soft painterly digital art, clean outlines, warm gentle colors, visual novel item art, not a photo';
 
-function accentsLayout(n) {
-    return n >= 4 ? { rows: 2, cols: 2 } : { rows: 1, cols: n };
-}
 
-function cleanMakeupEn(en, x, who) {
-    const raw = String(en || '').trim();
-    const person = who || 'beautiful young woman';
-    let details = raw;
-    if (!details || details.length < 5) {
-        details = x?.desc || 'subtle elegant makeup';
-    }
-    return `close-up beauty portrait of ${person}, complete face with natural proportions, well-defined nose, eyes and lips, wearing ${details}, soft studio lighting, looking towards camera`;
-}
 
-function accentEnDesc(x, who) {
-    let en = String(x.en || x.title || '').trim();
-    if (x.kind === 'makeup' || /макияж|makeup|lipstick|тени|помад/i.test(x.kind || x.title)) {
-        return cleanMakeupEn(en, x, who);
-    }
-    return en;
-}
 
-function accentsPrompt(a, layout) {
-    const items = (a.accents || []).slice(0, 4);
-    const L = layout || accentsLayout(items.length);
-    const who = a.appearance || 'young woman';
-    if (L.rows === 2) {
-        const pos = ['top-left cell', 'top-right cell', 'bottom-left cell', 'bottom-right cell'];
-        return cleanForCommand(`${ITEM_STYLE}, sheet arranged as a 2 by 2 grid of 4 equal cells, each cell with its own isolated item or portrait, solid plain light cream background, ` +
-            items.map((x, i) => `${pos[i]}: ${accentEnDesc(x, who)}`).join('; ') + ', no text, no captions');
-    }
-    const pos = ['first', 'second', 'third', 'fourth'];
-    return cleanForCommand(`${ITEM_STYLE}, ${items.length} separate elements in a row, wide spacing, each element small and centered with wide empty space around it, solid plain light cream background, ` +
-        items.map((x, i) => `${pos[i]} from the left: ${accentEnDesc(x, who)}`).join('; ') + ', no text, no captions');
-}
+
+
+
+
 
 
 
@@ -7019,16 +6611,14 @@ function buildSingleOutfitPromptForNai(who, outfitObj) {
     return cleanForCommand(`1girl, solo, full body, standing, simple background, 1.3::${cleanWho}::, 1.2::wearing ${outfitText}::, calm confident expression, relaxed neutral face, single character, adult proportions, anatomically correct hands, no text, no captions`);
 }
 
-function buildSingleAccentPromptForNai(who, accentObj) {
-    return cleanForCommand(`1item, solo, ${ITEM_STYLE}, solid plain light cream background, ${accentEnDesc(accentObj, who)}, no text, no captions`);
-}
 
-// Рисует картинку для текущего выбора (kind: looks | accents); onDone получает адрес картинки или ''
+
+// Рисует картинку образов или находок; onDone получает адрес картинки или ''
 async function ensurePicture(kind, force, onDone) {
     const st = store();
     const a = activeOf(kind, st);
     const [field, failField] = PIC_FIELDS[kind];
-    const okState = kind === 'looks' || kind === 'gacha' ? a?.status === 'choosing' : (a && (a.status === 'choosing' || (a.status === 'worn' && !a.accent)) && (a.accents || []).length);
+    const okState = a?.status === 'choosing';
     if (!a || !okState || !wantImages()) { onDone?.(a?.[field] || ''); return; }
     if (onDone) drawWaitersOf[kind].add(onDone);
     if (drawingKind[kind]) return;
@@ -7039,7 +6629,7 @@ async function ensurePicture(kind, force, onDone) {
         const isNai = settings().imageSource === 'novelai';
         const who = isNai ? await ensureHeroineAppearanceEnForNai(st, a) : getHeroineAppearanceEn(st, a);
 
-        // Если выбран NovelAI и мы рисуем гардероб (5 образов) или штрихи (4 штриха):
+        // Если выбран NovelAI и мы рисуем гардероб (5 образов):
         // 1) Никогда не передаём референс с аватарки (refs = null), чтобы не ломать генерацию!
         // 2) Делаем отдельные запросы к NovelAI по каждому образу (5 отдельных запросов для 5 нарядов), чтобы не было мешанины на одном листе!
         if (isNai && kind === 'looks') {
@@ -7074,32 +6664,6 @@ async function ensurePicture(kind, force, onDone) {
             if (url && !a[histKey].some(h => h.url === url)) {
                 a[histKey].push({ url, layout: { rows: 1, cols: 1 }, individualImages: [...singleUrls] });
             }
-            a[field] = url;
-            a[field + 'Layout'] = { rows: 1, cols: 1 };
-            a[failField] = false;
-            await ctx().saveMetadata();
-        } else if (isNai && kind === 'accents') {
-            const items = (a.accents || []).slice(0, 4);
-            const singleUrls = [];
-            for (let i = 0; i < items.length; i++) {
-                const ac = items[i];
-                setStatus(`🎨 NovelAI рисует штрих ${i + 1} из ${items.length} («${ac.title}»)…`);
-                const singlePrompt = buildSingleAccentPromptForNai(who, ac);
-                const isMakeup = ac.kind === 'makeup' || /макияж|makeup|lipstick|тени|помад/i.test(ac.kind || ac.title);
-                const singleUrl = await drawViaNovelAi(singlePrompt, isMakeup ? 'portrait' : 'square', isMakeup ? { extraNeg: 'blush, blushing, nose blush, full-face blush, heavy blush, embarrassed, shy, flustered, timid' } : null);
-                if (singleUrl) {
-                    ac.image = singleUrl;
-                    ac.imageLayout = { rows: 1, cols: 1 };
-                    ac.crop = { x: 0, y: 0, w: 1, h: 1 };
-                    ac.isSingleImage = true;
-                    singleUrls.push(singleUrl);
-                } else {
-                    singleUrls.push('');
-                }
-            }
-            a.individualAccentImages = singleUrls;
-            url = singleUrls.find(Boolean) || '';
-            if (!url) throw new Error('NovelAI не вернул картинки штрихов');
             a[field] = url;
             a[field + 'Layout'] = { rows: 1, cols: 1 };
             a[failField] = false;
@@ -7144,20 +6708,18 @@ async function ensurePicture(kind, force, onDone) {
             let refs = null;
             // Для не-NovelAI генераторов аватар берём по галочке imageRef. Режим референса NovelAI сюда не относится:
             // его меню скрыто, когда выбран другой генератор, и «Выкл» оттуда молча отключал образец в примерочной
-            if (!isNai && (kind === 'looks' || kind === 'accents') && settings().imageRef) {
+            if (!isNai && kind === 'looks' && settings().imageRef) {
                 const me = await personaAvatarDataUrl();
                 if (me) {
-                    const note = kind === 'looks'
-                        ? 'The input picture is the reference: keep exactly this character — the same face, hair, eyes and body — and only change the clothes.'
-                        : 'The input picture is the reference for the character face: keep the same face, hair, eyes, nose and facial features recognizable, showing her with the specified makeup in the portrait cell.';
+                    const note = 'The input picture is the reference: keep exactly this character — the same face, hair, eyes and body — and only change the clothes.';
                     refs = { images: [me], note };
                 }
             }
-            const layout = kind === 'looks' ? looksLayout(Math.min(a.options.length, 5)) : kind === 'accents' ? accentsLayout((a.accents || []).length) : { rows: 1, cols: Math.min(a.options.length, 3) };
-            const orient = (kind === 'looks' || kind === 'accents') && layout.rows === 2 ? 'portrait' : 'landscape';
+            const layout = kind === 'looks' ? looksLayout(Math.min(a.options.length, 5)) : { rows: 1, cols: Math.min(a.options.length, 3) };
+            const orient = kind === 'looks' && layout.rows === 2 ? 'portrait' : 'landscape';
             const prevUrl = a[field];
             const prevLayout = a[field + 'Layout'] || layout;
-            url = await drawPicture(kind === 'looks' ? sheetPrompt(a, layout) : kind === 'gacha' ? gachaPicPrompt(a) : accentsPrompt(a, layout), refs, orient);
+            url = await drawPicture(kind === 'looks' ? sheetPrompt(a, layout) : gachaPicPrompt(a), refs, orient);
             const histKey = field + 'History';
             if (!Array.isArray(a[histKey])) a[histKey] = [];
             if (prevUrl && !a[histKey].some(h => h.url === prevUrl)) {
@@ -7174,14 +6736,12 @@ async function ensurePicture(kind, force, onDone) {
     } catch (err) {
         a[failField] = true;
         console.warn('[npc_notebook] image', kind, err);
-        toastr.warning(`Картинку ${kind === 'looks' ? 'с образами' : kind === 'gacha' ? 'с находками' : 'со штрихами'} нарисовать не вышло: ${escapeHtml(err?.message || err)}. Выбирать можно и по названиям.`, kind === 'gacha' ? '🎰 Находки' : '👗 Гардероб', { escapeHtml: false, timeOut: 10000 });
+        toastr.warning(`Картинку ${kind === 'looks' ? 'с образами' : 'с находками'} нарисовать не вышло: ${escapeHtml(err?.message || err)}. Выбирать можно и по названиям.`, kind === 'gacha' ? '🎰 Находки' : '👗 Гардероб', { escapeHtml: false, timeOut: 10000 });
     } finally {
         drawingKind[kind] = false;
         setStatus('');
         flushPicture(kind, url);
     }
-    // штрихи рисуем следом за образами, пока игрок выбирает наряд
-    if (kind === 'looks' && url && accentsOn(st) && (a.accents || []).length && !a.accentImage && !a.accentImageFailed) ensurePicture('accents', false);
 }
 function flushPicture(kind, url) {
     const waiters = [...drawWaitersOf[kind]];
@@ -9618,7 +9178,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
             : '');
     const moment = chunkHeaderNote;
     const a = st.wardrobe?.active;
-    const outfit = (!isPov && a?.status === 'worn') ? `[👗 ACTIVE OUTFIT OF ${names.user} FROM THE WARDROBE (draw ${names.user} in this outfit instead of the old clothes from previous frames — BUT if the drawn passage says that ${names.user} is partly or fully undressed, changed clothes or took something off, follow the passage): ${a.look.en || a.look.desc}${a.accent ? `; ${a.accent.title}` : ''}]` : '';
+    const outfit = (!isPov && a?.status === 'worn') ? `[👗 ACTIVE OUTFIT OF ${names.user} FROM THE WARDROBE (draw ${names.user} in this outfit instead of the old clothes from previous frames — BUT if the drawn passage says that ${names.user} is partly or fully undressed, changed clothes or took something off, follow the passage): ${a.look.en || a.look.desc}]` : '';
     const rawPersonaDesc = ctx().powerUserSettings?.persona_description || ctx().extensionSettings?.persona?.description || '';
     const cleanPersonaAppearance = rawPersonaDesc ? ctx().substituteParams(String(rawPersonaDesc)).slice(0, 600) : '';
     const lastAppearance = !isPov
@@ -13432,13 +12992,9 @@ async function offloadAllBase64InChatAndMeta(st) {
         if (st.wardrobe?.active) {
             const wa = st.wardrobe.active;
             await offloadField(wa, 'image');
-            await offloadField(wa, 'accentImage');
             if (wa.look) await offloadField(wa.look, 'image');
             for (const opt of (wa.options || [])) await offloadField(opt, 'image');
-            for (const ac of (wa.accents || [])) await offloadField(ac, 'image');
-            for (const sac of (wa.selectedAccents || [])) await offloadField(sac, 'image');
             await offloadArray(wa.individualImages);
-            await offloadArray(wa.individualAccentImages);
             for (const he of (wa.imageHistory || [])) {
                 await offloadField(he, 'url');
                 await offloadArray(he.individualImages);
@@ -13446,10 +13002,6 @@ async function offloadAllBase64InChatAndMeta(st) {
         }
         for (const np of (st.npcs || [])) await offloadField(np, 'avatar');
         if (st.mainCharCard) await offloadField(st.mainCharCard, 'avatar');
-        if (st.home) {
-            await offloadField(st.home, 'image');
-            await offloadArray(st.home.images);
-        }
         for (const tr of (st.trends || [])) await offloadField(tr, 'image');
         await offloadArray(st.trendsImageHistory);
         for (const tl of (st.time?.timeline || [])) await offloadField(tl, 'image');
@@ -14400,14 +13952,14 @@ async function openManhwaVerticalReaderModal(mesId, sceneMeta) {
 }
 
 // Окно выбора открываем, когда картинка уже готова (или не получилась)
-const presentWaiting = { looks: null, accents: null, gacha: null };
+const presentWaiting = { looks: null, gacha: null };
 function openWhenReady(kind, openFn) {
     const a = activeOf(kind);
     const [field, failField] = PIC_FIELDS[kind];
-    const needsPic = wantImages() && a && (kind !== 'accents' || (a.accents || []).length);
+    const needsPic = wantImages() && a;
     if (!needsPic || a[field] || a[failField]) return openFn();
     if (presentWaiting[kind]) return; // уже ждём — окно откроется само
-    const msg = { looks: 'Рисую образы… Окно выбора откроется само, а пока можно читать чат.', accents: 'Рисую штрихи… Окно откроется само.', gacha: 'Раскладываю находки на прилавке… Окно откроется само.' }[kind];
+    const msg = { looks: 'Рисую образы… Окно выбора откроется само, а пока можно читать чат.', gacha: 'Раскладываю находки на прилавке… Окно откроется само.' }[kind];
     presentWaiting[kind] = toastr.info(msg, kind === 'gacha' ? '🎰 Находки' : '🎨 Гардероб', { timeOut: 0, extendedTimeOut: 0, tapToDismiss: false });
     ensurePicture(kind, false, () => {
         try { toastr.clear(presentWaiting[kind]); } catch (e) { /* ignore */ }
@@ -14416,7 +13968,6 @@ function openWhenReady(kind, openFn) {
     });
 }
 const presentLooks = () => openWhenReady('looks', showWardrobePopup);
-const presentAccents = () => openWhenReady('accents', showAccentPopup);
 
 // Общий визуальный выбор: картинка с зонами, кнопки с названиями, свёрнутые описания
 // Находим на общей картинке, где стоит каждая фигура/предмет: делим на N колонок и в каждой
@@ -14574,7 +14125,7 @@ function applyCrop(el, url, box, imgRatio) {
 function visualPicker({ kind, items, title, label, onPick, field, failField, a, cardClass }) {
     const box = $('<div class="nnb-visual"></div>');
     const n = Math.min(items.length, kind === 'gacha' ? 3 : 5);
-    const layoutOf = () => a[field + 'Layout'] || (kind === 'accents' ? accentsLayout(n) : { rows: 1, cols: n });
+    const layoutOf = () => a[field + 'Layout'] || { rows: 1, cols: n };
     const cell = i => {
         const L = layoutOf();
         const r = Math.floor(i / L.cols), c = i % L.cols;
@@ -14638,7 +14189,7 @@ function visualPicker({ kind, items, title, label, onPick, field, failField, a, 
         const imgs = [];
         const activeHistEntry = histList.find(h => h.url === url);
         const indivList = activeHistEntry?.individualImages
-            || (kind === 'gacha' ? a.individualGachaImages : kind === 'accents' ? a.individualAccentImages : a.individualImages);
+            || (kind === 'gacha' ? a.individualGachaImages : a.individualImages);
         items.forEach((it, i) => {
             const card = $('<div class="nnb-card-pick" tabindex="0"><div class="nnb-card-body"><div class="nnb-card-kind"></div><div class="nnb-card-title"></div></div></div>');
             if (cardClass) card.addClass(cardClass(it));
@@ -14711,7 +14262,6 @@ function visualPicker({ kind, items, title, label, onPick, field, failField, a, 
 
 function parseLooks(raw) {
     const looks = [];
-    const accents = [];
     let appearance = '';
     let last = null;
     for (const line of answerLines(raw)) {
@@ -14737,22 +14287,12 @@ function parseLooks(raw) {
             looks.push(last);
             continue;
         }
-        m = line.match(/^ACCENT\s*\d*\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            const kind = accentKind(parts[0]);
-            const title = (parts.length >= 3 ? parts[1] : parts[0]).replace(/^[«"]|[»"]$/g, '');
-            const desc = parts.length >= 3 ? parts.slice(2).join(' | ') : (parts[1] || '');
-            last = { kind, title, desc: desc.replace(/\]$/, ''), effects: '' };
-            if (title) accents.push(last);
-            continue;
-        }
+        if (/^ACCENT\s*\d*\s*[:：—–-]/i.test(line)) { last = null; continue; }
         m = line.match(/^EFFECTS?\s*[:：—–-]\s*(.+)$/i);
         if (m && last) last.effects = m[1].trim().replace(/\]$/, '');
     }
     const out = looks.filter(l => l.title);
     out.appearance = appearance;
-    out.accents = accents;
     return out;
 }
 
@@ -14778,7 +14318,7 @@ async function generateOutfits(st, occasion, exclude = []) {
     }
     const bestApp = st.wardrobe.customAppearanceEn || looks.appearance || st.wardrobe.appearance || '';
     if (bestApp) st.wardrobe.appearance = bestApp;
-    st.wardrobe.active = { occasion: occasion || '', options: looks.slice(0, 5), appearance: bestApp, accents: looks.accents || [], status: 'choosing', at: ctx().chat.length, date: st.time.date || '' };
+    st.wardrobe.active = { occasion: occasion || '', options: looks.slice(0, 5), appearance: bestApp, status: 'choosing', at: ctx().chat.length, date: st.time.date || '' };
     return true;
 }
 
@@ -14791,10 +14331,9 @@ async function promptGenerateNewOutfits(defaultOccasion = '') {
     if (ok) presentLooks();
 }
 
-async function wearFromCloset(item, occasion = '', skipAccentPrompt = false) {
+async function wearFromCloset(item, occasion = '') {
     const st = store();
     if (!st || !item) return;
-    const prevAccents = getActiveAccents(st);
     st.wardrobe.active = {
         occasion: occasion || item.category || 'Из шкафа',
         look: {
@@ -14809,24 +14348,17 @@ async function wearFromCloset(item, occasion = '', skipAccentPrompt = false) {
             isSingleImage: !!item.isSingleImage,
         },
         options: [item],
-        accents: [],
-        selectedAccents: prevAccents,
-        accent: prevAccents[0] || null,
         status: 'worn',
         wornPlace: nnbCurrentLocationText(st),
         at: ctx().chat.length,
         date: st.time.date || '',
     };
     await commit();
-    if (!skipAccentPrompt && accentsOn(st) && wearableBox(st).length && !prevAccents.length) {
-        presentAccents();
-        return;
-    }
     toastr.success(`Надет образ «${escapeHtml(item.title)}» (${escapeHtml(item.category || 'Из шкафа')}).`, '👗 Гардероб', { escapeHtml: false });
     await checkPendingTravel();
 }
 
-// Рисуем пакетно картинки для нарядов в шкафу, духов и аксессуаров
+// Рисуем пакетно картинки нарядов в шкафу.
 async function drawClosetSheetBatch(st, items) {
     if (!items.length) return false;
     const batch = items.slice(0, 5);
@@ -14929,21 +14461,13 @@ async function drawBoxItemsSheetBatch(st, items, kindGroup = 'perfume') {
         x.image = url;
         x.imageLayout = layout;
         x.crop = crops[i] || fallback;
-        (st.wardrobe?.active?.selectedAccents || []).forEach(ac => {
-            if (ac.title.toLowerCase() === x.title.toLowerCase()) {
-                ac.image = url;
-                ac.crop = x.crop;
-                ac.imageLayout = x.imageLayout;
-                ac.isSingleImage = !!x.isSingleImage;
-            }
-        });
     });
     return true;
 }
 
 async function drawWorldStarterVisuals(st, forceAll = false) {
     if (!canDrawScene()) {
-        toastr.warning('Чтобы рисовать картинки гардероба и штрихов, выбери источник картинок в настройках «🎨 Картинки».', '🎨 Картинки');
+        toastr.warning('Чтобы рисовать картинки гардероба, выбери источник картинок в настройках «🎨 Картинки».', '🎨 Картинки');
         return false;
     }
     let anyDrawn = false;
@@ -14955,26 +14479,6 @@ async function drawWorldStarterVisuals(st, forceAll = false) {
         } catch (e) {
             console.warn('[npc_notebook] closet sheet draw error:', e);
             toastr.warning(`Наряды нарисовать не вышло: ${escapeHtml(e?.message || e)}`, '🎨 Гардероб', { escapeHtml: false });
-        }
-    }
-    const perfumesNeed = personalBoxItems(st).filter(x => x.kind === 'perfume' && (forceAll || !x.image)).slice(0, 5);
-    if (perfumesNeed.length) {
-        setStatus('🌸 Рисуем 5 флаконов духов…');
-        try {
-            if (await drawBoxItemsSheetBatch(st, perfumesNeed, 'perfume')) anyDrawn = true;
-        } catch (e) {
-            console.warn('[npc_notebook] perfumes sheet draw error:', e);
-            toastr.warning(`Духи нарисовать не вышло: ${escapeHtml(e?.message || e)}`, '🌸 Духи', { escapeHtml: false });
-        }
-    }
-    const accNeed = personalBoxItems(st).filter(x => x.kind !== 'perfume' && (forceAll || !x.image)).slice(0, 5);
-    if (accNeed.length) {
-        setStatus('💍 Рисуем 5 аксессуаров…');
-        try {
-            if (await drawBoxItemsSheetBatch(st, accNeed, 'accessory')) anyDrawn = true;
-        } catch (e) {
-            console.warn('[npc_notebook] accessories sheet draw error:', e);
-            toastr.warning(`Аксессуары нарисовать не вышло: ${escapeHtml(e?.message || e)}`, '💍 Аксессуары', { escapeHtml: false });
         }
     }
     const trendsNeed = (st.trends || []).filter(t => forceAll || !t.image).slice(0, 4);
@@ -14991,122 +14495,18 @@ async function drawWorldStarterVisuals(st, forceAll = false) {
 }
 
 async function runDrawStarterVisuals(forceAll = false) {
-    await withBusy('🎨 Рисуем картинки нарядов, духов и аксессуаров…', async s2 => {
+    await withBusy('🎨 Рисуем картинки нарядов и трендов…', async s2 => {
         const ok = await drawWorldStarterVisuals(s2, forceAll);
-        if (ok) toastr.success('Картинки гардероба, духов и аксессуаров готовы!', '🎨 Гардероб');
+        if (ok) toastr.success('Картинки нарядов и трендов готовы!', '🎨 Гардероб');
     });
     renderDirection();
 }
 
-function renderReadyAccentsBlock(st, onRefresh) {
-    const wrap = $('<div style="margin-top:10px;"></div>');
-    const perfumes = personalBoxItems(st).filter(x => x.kind === 'perfume');
-    const accessories = personalBoxItems(st).filter(x => x.kind !== 'perfume');
 
-    const activeAccs = getActiveAccents(st);
-    const isAccActive = x => activeAccs.some(a => a.title.toLowerCase() === x.title.toLowerCase());
-
-    const buildAccentGrid = (title, list, emptyHint, stateKey, kindDefault) => {
-        const isOpen = st[stateKey] !== undefined ? !!st[stateKey] : true;
-        const sec = $(`<details ${isOpen ? 'open' : ''} class="nnb-section" style="margin-top:8px;"><summary></summary></details>`);
-        const activeInGroup = list.filter(isAccActive).map(x => x.title);
-        const summarySuffix = activeInGroup.length ? ` · надето: ${activeInGroup.join(', ')}` : ' — нажми на карточку, чтобы надеть или сменить';
-        sec.find('summary').text(`${title} (${list.length})${summarySuffix}`);
-        sec.on('toggle', function () {
-            st[stateKey] = this.open;
-        });
-        if (!list.length) {
-            sec.append($('<div class="nnb-empty" style="margin-top:6px;"></div>').text(emptyHint));
-        } else {
-            const grid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px; margin-top:6px;"></div>');
-            list.forEach(x => {
-                const active = isAccActive(x);
-                const card = $('<div class="nnb-note" style="display:flex; gap:8px; align-items:center; cursor:pointer; margin:0; padding:8px; transition:all 0.15s ease;"></div>');
-                if (active) {
-                    card.css({
-                        'border': '2px solid var(--SmartThemeQuoteColor, #8b78c4)',
-                        'background': 'color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 16%, transparent)',
-                    });
-                }
-                if (x.image) {
-                    card.append(findThumb(x, '56px').css('flex-shrink', '0'));
-                }
-                const info = $('<div style="flex:1; min-width:0;"></div>');
-                info.append($('<div style="font-weight:600; font-size:0.91em; line-height:1.25;"></div>').text(`${x.title}${active ? ' ✓ (надето)' : ''}`));
-                if (x.desc) info.append($('<div class="nnb-npc-status" style="font-size:0.8em; margin-top:2px;"></div>').text(x.desc));
-                card.append(info);
-
-                const acts = $('<div class="nnb-actions" style="flex-direction:column; gap:4px; flex-shrink:0;"></div>');
-                const editIcon = $('<i class="fa-solid fa-pen" title="Изменить"></i>').on('click', async e => {
-                    e.stopPropagation();
-                    const t = await askText('Название', x.title);
-                    if (t === null) return;
-                    const d = await askText('Описание', x.desc || '');
-                    if (d === null) return;
-                    if (t.trim()) x.title = t.trim();
-                    x.desc = d.trim();
-                    await commit();
-                    if (onRefresh) onRefresh();
-                });
-                const delIcon = $('<i class="fa-solid fa-trash" title="Удалить"></i>').on('click', async e => {
-                    e.stopPropagation();
-                    st.wardrobe.box = (st.wardrobe.box || []).filter(y => y !== x);
-                    await commit();
-                    if (onRefresh) onRefresh();
-                });
-                if (x.image) acts.append($('<i class="fa-solid fa-download" title="Скачать картинку"></i>').on('click', e => { e.stopPropagation(); nnbDownloadItemImage(x); }));
-                acts.append(editIcon, delIcon);
-                card.append(acts);
-
-                card.on('click', async e => {
-                    e.stopPropagation();
-                    await toggleClosetAccent(st, x);
-                    if (onRefresh) onRefresh();
-                });
-                grid.append(card);
-            });
-            sec.append(grid);
-        }
-
-        const btnRow = $('<div class="nnb-buttons" style="margin-top:6px;"></div>');
-        const addBtn = $(`<div class="menu_button" style="padding:3px 9px; font-size:0.83em;"><i class="fa-solid fa-plus"></i> Добавить ${kindDefault === 'perfume' ? 'духи' : 'аксессуар'}</div>`).on('click', async () => {
-            const t = await askText(kindDefault === 'perfume' ? 'Название духов (например «Вечерний бергамот и ваниль»)' : 'Название аксессуара (например «Серебряные серьги-капли»)');
-            if (!t || !t.trim()) return;
-            const d = await askText('Краткое описание (можно оставить пустым)');
-            if (d === null) return;
-            st.wardrobe.box.push({
-                id: st.wardrobe.nextItemId++,
-                kind: kindDefault,
-                title: t.trim(),
-                desc: d.trim(),
-                origin: 'гардероб',
-                onCounter: false,
-                at: ctx().chat?.length ?? 0,
-            });
-            await commit();
-            if (onRefresh) onRefresh();
-        });
-        btnRow.append(addBtn);
-        if (!perfumes.length && !accessories.length) {
-            const genBtn = $('<div class="menu_button nnb-btn-primary" style="padding:3px 9px; font-size:0.83em;"><i class="fa-solid fa-wand-magic-sparkles"></i> Сгенерировать 5 духов и 5 аксессуаров</div>').on('click', async () => {
-                await generateStarterAccentsOnly();
-                if (onRefresh) onRefresh();
-            });
-            btnRow.append(genBtn);
-        }
-        sec.append(btnRow);
-        return sec;
-    };
-
-    wrap.append(buildAccentGrid('Духи', perfumes, 'Духов пока нет — добавь свои или сгенерируй набор.', '_uiOpenPerfumes', 'perfume'));
-    wrap.append(buildAccentGrid('Аксессуары и украшения', accessories, 'Аксессуаров пока нет — добавь свои или сгенерируй набор.', '_uiOpenAccessories', 'accessory'));
-    return wrap;
-}
 
 function renderActiveWornBanner(st, onRefresh) {
     const a = st?.wardrobe?.active;
     if (!a || a.status !== 'worn' || !a.look) return null;
-    const acList = getActiveAccents(st);
     const curBox = $('<div class="nnb-note nnb-event" style="margin-bottom:10px; display:flex; gap:12px; align-items:flex-start; flex-wrap:wrap;"></div>');
     const visualsRow = $('<div style="display:flex; gap:8px; align-items:center; flex-shrink:0;"></div>');
     const closetMatch = (st.wardrobe.closet || []).find(c => c.title.toLowerCase() === a.look.title.toLowerCase());
@@ -15116,24 +14516,11 @@ function renderActiveWornBanner(st, onRefresh) {
         th.css('cursor', 'pointer').on('click', () => nnbOpenImageFull(lookImgItem.image));
         visualsRow.append(th);
     }
-    acList.forEach(ac => {
-        const boxMatch = personalBoxItems(st).find(x => x.title.toLowerCase() === ac.title.toLowerCase());
-        const imgObj = ac.image ? ac : boxMatch;
-        if (imgObj?.image) {
-            const fth = findThumb(imgObj, '62px').attr('title', `${ac.title} (нажми, чтобы открыть картинку)`);
-            fth.css('cursor', 'pointer').on('click', () => nnbOpenImageFull(imgObj.image));
-            visualsRow.append(fth);
-        }
-    });
     if (visualsRow.children().length) curBox.append(visualsRow);
 
     const body = $('<div style="flex:1; min-width:200px;"></div>');
     body.append($('<div class="nnb-event-title"></div>').text(`👕 Сейчас надето: «${a.look.title}»${a.occasion ? ` (${a.occasion})` : ''}`));
     body.append($('<div class="nnb-npc-text" style="margin-top:4px;"></div>').text(a.look.desc));
-    if (acList.length) {
-        const acStr = acList.map(ac => `${(ACCENT_KINDS[ac.kind] || ACCENT_KINDS.accessory).icon} ${ac.title}${ac.desc ? ` (${ac.desc})` : ''}`).join('  ·  ');
-        body.append($('<div class="nnb-npc-status" style="margin-top:4px; color:var(--SmartThemeQuoteColor, #e0c068);"></div>').text(`Штрихи образа: ${acStr}`));
-    }
     const curBtns = $('<div class="nnb-pop-row" style="margin-top:8px; gap:6px; flex-wrap:wrap;"></div>');
     if (Array.isArray(a.options) && a.options.length > 1) {
         curBtns.append($('<div class="menu_button nnb-btn-primary" style="padding:3px 9px; font-size:0.85em;" title="Вернуться к 5 сгенерированным нарядам, чтобы добрать понравившиеся в шкаф"><i class="fa-solid fa-arrow-left"></i> Назад к 5 нарядам</div>').on('click', async () => {
@@ -15141,12 +14528,6 @@ function renderActiveWornBanner(st, onRefresh) {
             await commit();
             closeBook();
             await showWardrobePopup();
-        }));
-    }
-    if (Array.isArray(a.accents) && a.accents.length > 0) {
-        curBtns.append($('<div class="menu_button" style="padding:3px 9px; font-size:0.85em;" title="Открыть выбор сгенерированных штрихов к этому образу"><i class="fa-solid fa-wand-magic-sparkles"></i> К новым штрихам</div>').on('click', async () => {
-            closeBook();
-            await showAccentPopup();
         }));
     }
     curBtns.append($('<div class="menu_button" style="padding:3px 8px; font-size:0.85em;"><i class="fa-solid fa-masks-theater"></i> Сцена прошла (итог)</div>').on('click', () => runReveal()));
@@ -15167,7 +14548,7 @@ async function openClosetPopup() {
     if (st.wardrobe.active?.status === 'choosing') return presentLooks();
 
     if (!Array.isArray(st.wardrobe.closet)) st.wardrobe.closet = [];
-    const el = $('<div class="nnb-pop nnb-pop-visual"><h3>👗 Гардероб, шкаф и готовые штрихи</h3></div>');
+    const el = $('<div class="nnb-pop nnb-pop-visual"><h3>👗 Гардероб и шкаф</h3></div>');
 
     const topBannerHost = $('<div></div>');
     el.append(topBannerHost);
@@ -15175,14 +14556,12 @@ async function openClosetPopup() {
     let curCat = 'Все';
     const catRow = $('<div class="nnb-chips-row" style="margin-bottom:8px;"></div>');
     const listWrap = $('<div class="nnb-looks" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:10px; max-height:420px; overflow-y:auto;"></div>');
-    const accentsHost = $('<div></div>');
 
     const refreshAll = () => {
         topBannerHost.empty();
         const banner = renderActiveWornBanner(st, refreshAll);
         if (banner) topBannerHost.append(banner);
         renderList();
-        accentsHost.empty().append(renderReadyAccentsBlock(st, refreshAll));
     };
 
     const renderList = () => {
@@ -15200,7 +14579,7 @@ async function openClosetPopup() {
             if (item.image) {
                 const th = lookThumb(item, '80px', '116px');
                 th.css('cursor', 'pointer').attr('title', 'Нажми, чтобы надеть этот образ').on('click', async () => {
-                    await wearFromCloset(item, '', true);
+                    await wearFromCloset(item);
                     renderDirection();
                     refreshAll();
                 });
@@ -15210,14 +14589,14 @@ async function openClosetPopup() {
             left.append($('<div class="nnb-look-title"></div>').text(`${isWorn ? '👕 ' : ''}«${item.title}» · ${item.category || 'Повседневный'}`));
             left.append($('<div class="nnb-look-desc" style="font-size:0.86em;"></div>').text(item.desc));
             left.on('click', async () => {
-                await wearFromCloset(item, '', true);
+                await wearFromCloset(item);
                 renderDirection();
                 refreshAll();
             });
             const acts = $('<div class="nnb-actions" style="flex-shrink:0; display:flex; flex-direction:column; gap:6px;"></div>');
             const wearBtn = $('<i class="fa-solid fa-shirt" title="Надеть сейчас"></i>').on('click', async (e) => {
                 e.stopPropagation();
-                await wearFromCloset(item, '', true);
+                await wearFromCloset(item);
                 renderDirection();
                 refreshAll();
             });
@@ -15261,8 +14640,8 @@ async function openClosetPopup() {
         catRow.append(chip);
     });
 
-    el.append('<div class="nnb-pop-sub">Переодевайся в 1 клик из шкафа (0 запросов) и выбирай готовые духи и аксессуары ниже:</div>');
-    el.append(catRow, listWrap, accentsHost);
+    el.append('<div class="nnb-pop-sub">Переодевайся в 1 клик из шкафа (0 запросов):</div>');
+    el.append(catRow, listWrap);
     refreshAll();
 
     const botRow = $('<div class="nnb-pop-row nnb-pop-links" style="margin-top:12px; flex-wrap:wrap; gap:8px;"></div>');
@@ -15270,7 +14649,7 @@ async function openClosetPopup() {
         closePopupOf(el);
         await promptGenerateNewOutfits(curCat !== 'Все' ? curCat : '');
     });
-    const drawPicsBtn = $('<div class="menu_button"><i class="fa-solid fa-palette"></i> Нарисовать / обновить картинки шкафа и штрихов</div>').on('click', async () => {
+    const drawPicsBtn = $('<div class="menu_button"><i class="fa-solid fa-palette"></i> Нарисовать / обновить картинки шкафа</div>').on('click', async () => {
         closePopupOf(el);
         await runDrawStarterVisuals(false);
         openClosetPopup();
@@ -15359,381 +14738,17 @@ async function chooseOutfit(i, customText, extraSaveIndices = []) {
     a.wornPlace = nnbCurrentLocationText(st);
     if (st.time?.date) a.date = st.time.date;
     await commit();
-    if (accentsOn(st) && ((a.accents || []).length || wearableBox(st).length)) {
-        presentAccents();
-        return;
-    }
     toastr.success(`Выбран образ «${escapeHtml(a.look.title)}» (сохранено в шкаф с картинкой).`, '👗 Гардероб', { escapeHtml: false });
     await checkPendingTravel();
 }
 
-async function attachAccentCropsFromActive(a) {
-    if (!a?.accentImage || !Array.isArray(a.accents) || !a.accents.length) return;
-    const n = Math.min(a.accents.length, 4);
-    if (Array.isArray(a.individualAccentImages) && a.individualAccentImages.some(Boolean)) {
-        for (let idx = 0; idx < a.accents.length; idx++) {
-            if (idx >= n) break;
-            const singleUrl = a.accents[idx].image || a.individualAccentImages[idx] || a.accentImage;
-            a.accents[idx].image = singleUrl;
-            a.accents[idx].imageLayout = { rows: 1, cols: 1 };
-            a.accents[idx].crop = { x: 0, y: 0, w: 1, h: 1 };
-            a.accents[idx].isSingleImage = true;
-        }
-        return;
-    }
-    const L = a.accentImageLayout || accentsLayout(n);
-    let crops = [];
-    try {
-        crops = await smartCrops(a.accentImage, n, 'accents', L);
-    } catch (e) { crops = []; }
-    for (let idx = 0; idx < a.accents.length; idx++) {
-        if (idx >= n) break;
-        if (a.accents[idx].isSingleImage && a.accents[idx].image) continue;
-        const r = Math.floor(idx / L.cols), c = idx % L.cols;
-        const colW = 1 / L.cols, rowH = 1 / L.rows;
-        const fallback = { x: c * colW + colW * 0.08, y: r * rowH + rowH * 0.08, w: colW * 0.84, h: rowH * 0.84 };
-        a.accents[idx].image = a.accentImage;
-        a.accents[idx].imageLayout = L;
-        a.accents[idx].crop = crops[idx] || fallback;
-    }
-}
 
-function saveAccentToBox(st, ac) {
-    if (!st?.wardrobe || !ac?.title) return null;
-    if (!Array.isArray(st.wardrobe.box)) st.wardrobe.box = [];
-    if (!st.wardrobe.nextItemId) st.wardrobe.nextItemId = 1;
-    const existing = st.wardrobe.box.find(x => !x.onCounter && x.title.toLowerCase() === ac.title.toLowerCase());
-    if (existing) {
-        if (ac.desc) existing.desc = ac.desc;
-        if (ac.en) existing.en = ac.en;
-        if (ac.effects) existing.effects = ac.effects;
-        if (ac.image) existing.image = ac.image;
-        if (ac.crop) existing.crop = ac.crop;
-        if (ac.imageLayout) existing.imageLayout = ac.imageLayout;
-        if (ac.isSingleImage !== undefined) existing.isSingleImage = !!ac.isSingleImage;
-        return existing;
-    }
-    const item = {
-        id: st.wardrobe.nextItemId++,
-        kind: ac.kind === 'perfume' ? 'perfume' : 'accessory',
-        title: ac.title.trim(),
-        desc: ac.desc || '',
-        en: ac.en || '',
-        effects: ac.effects || '',
-        origin: ac.origin || 'штрих к образу',
-        image: ac.image || '',
-        crop: ac.crop || null,
-        imageLayout: ac.imageLayout || null,
-        isSingleImage: !!ac.isSingleImage,
-        onCounter: false,
-        at: ctx().chat?.length ?? 0,
-    };
-    st.wardrobe.box.push(item);
-    return item;
-}
 
-async function chooseAccent(accent, extraWearList = [], saveToClosetList = []) {
-    const st = store();
-    const a = st?.wardrobe.active;
-    if (!a || a.status !== 'worn') return;
-    await attachAccentCropsFromActive(a);
 
-    const wearAll = [];
-    if (accent) wearAll.push(accent);
-    (extraWearList || []).forEach(ac => {
-        if (ac && !wearAll.some(x => x.title.toLowerCase() === ac.title.toLowerCase())) {
-            wearAll.push(ac);
-        }
-    });
 
-    const saveAll = [...wearAll];
-    (saveToClosetList || []).forEach(ac => {
-        if (ac && !saveAll.some(x => x.title.toLowerCase() === ac.title.toLowerCase())) {
-            saveAll.push(ac);
-        }
-    });
-    saveAll.forEach(ac => {
-        if (!ac.fromBox && ac.kind !== 'makeup') {
-            saveAccentToBox(st, ac);
-        }
-    });
 
-    a.selectedAccents = wearAll;
-    a.accent = wearAll[0] || null;
-    await commit();
-    const wornNames = wearAll.map(x => `«${escapeHtml(x.title)}»`).join(', ');
-    toastr.success(`Образ «${escapeHtml(a.look.title)}»${wornNames ? ` + ${wornNames}` : ''}${saveAll.length ? ` (сохранено штрихов в шкаф: ${saveAll.filter(x => x.kind !== 'makeup').length})` : ''}.`, '👗 Гардероб', { escapeHtml: false });
-    await checkPendingTravel();
-}
 
-async function showAccentPopup() {
-    const st = store();
-    const a = st?.wardrobe.active;
-    if (!a || a.status !== 'worn') return;
-    const accents = a.accents || [];
-    const visual = wantImages() && accents.length > 0;
-    const icon = k => (ACCENT_KINDS[k] || ACCENT_KINDS.accessory).icon;
 
-    const wearSet = new Set();
-    const saveSet = new Set();
-    const boxWearSet = new Set();
-    let currentSlide = 0;
-
-    if (accents.length) {
-        wearSet.add(0);
-        saveSet.add(0);
-    }
-
-    const el = $(`<div class="nnb-pop${visual ? ' nnb-pop-visual' : ''}"></div>`);
-
-    // Верхняя шапка с кнопкой «⬅ Назад к нарядам»
-    const topHead = $('<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;"></div>');
-    const backToLooksBtn = $('<div class="menu_button" style="padding:5px 12px; font-weight:600;" title="Вернуться к выбору из 5 нарядов, чтобы добрать понравившиеся образы в шкаф"><i class="fa-solid fa-arrow-left"></i> Назад к нарядам</div>');
-    backToLooksBtn.on('click', async () => {
-        closePopupOf(el);
-        a.status = 'choosing';
-        await commit();
-        await showWardrobePopup();
-    });
-    const headTitle = $('<h3 style="margin:0; flex:1; text-align:center;">✨ Штрихи к образу</h3>');
-    const saveAllAccBtn = $('<div class="menu_button" style="padding:5px 10px; font-size:0.84em;"><i class="fa-solid fa-check-double"></i> Все в шкаф</div>');
-    topHead.append(backToLooksBtn, headTitle, accents.length ? saveAllAccBtn : $('<span></span>'));
-    el.append(topHead);
-
-    el.append($('<div class="nnb-pop-sub"></div>').text(`К образу «${a.look.title}» — можно надеть сразу несколько штрихов (например духи + украшение), а остальные отметить галочкой «☑️ В шкаф», чтобы убрать в коллекцию:`));
-
-    // Навигация карусели (по 1 карточке на экран)
-    const carouselNav = $('<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin:4px 0; padding:6px 10px; border-radius:10px; background:color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 10%, transparent);"></div>');
-    const prevBtn = $('<div class="menu_button" style="padding:5px 12px; font-weight:600;"><i class="fa-solid fa-chevron-left"></i> Предыдущий</div>');
-    const slideInfo = $('<div style="font-weight:700; font-size:0.95em; text-align:center;"></div>');
-    const nextBtn = $('<div class="menu_button" style="padding:5px 12px; font-weight:600;">Следующий <i class="fa-solid fa-chevron-right"></i></div>');
-    carouselNav.append(prevBtn, slideInfo, nextBtn);
-    if (accents.length > 1) el.append(carouselNav);
-
-    const cardsHost = $('<div></div>');
-    el.append(cardsHost);
-
-    const dotsRow = $('<div class="nnb-dots" style="margin:6px 0;"></div>');
-    if (accents.length > 1) el.append(dotsRow);
-
-    const confirmBtn = $('<div class="menu_button nnb-btn-primary" style="padding:8px 14px;"></div>');
-    const noneBtn = $('<div class="menu_button" style="padding:8px 12px;"><i class="fa-solid fa-xmark"></i> Без штрихов</div>');
-
-    const n = Math.min(accents.length, 4);
-    const layoutOf = () => a.accentImageLayout || accentsLayout(n);
-    const cellOf = i => {
-        const L = layoutOf();
-        const r = Math.floor(i / L.cols), c = i % L.cols;
-        const colW = 1 / L.cols, rowH = 1 / L.rows;
-        const padX = colW * 0.08, padY = rowH * 0.08;
-        return { x: c * colW + padX, y: r * rowH + padY, w: colW - padX * 2, h: rowH - padY * 2 };
-    };
-
-    const updateAccentsUI = () => {
-        if (accents.length > 1) {
-            slideInfo.text(`Штрих ${currentSlide + 1} из ${accents.length}`);
-            prevBtn.css({ opacity: currentSlide <= 0 ? 0.4 : 1, pointerEvents: currentSlide <= 0 ? 'none' : 'auto' });
-            nextBtn.css({ opacity: currentSlide >= accents.length - 1 ? 0.4 : 1, pointerEvents: currentSlide >= accents.length - 1 ? 'none' : 'auto' });
-            dotsRow.children().each((j, d) => $(d).toggleClass('active', j === currentSlide));
-        }
-
-        cardsHost.find('.nnb-accent-slide').each(function (idx) {
-            const cardEl = $(this);
-            cardEl.toggle(idx === currentSlide);
-            const isWear = wearSet.has(idx);
-            const isSave = saveSet.has(idx);
-            cardEl.css({
-                'border-color': isWear ? 'var(--SmartThemeQuoteColor, #8b78c4)' : isSave ? 'color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 60%, transparent)' : 'var(--SmartThemeBorderColor)',
-                'border-width': isWear ? '2px' : '1px',
-            });
-            cardEl.find('.nnb-acc-save-cb').prop('checked', isSave);
-            cardEl.find('.nnb-acc-save-label').text(isSave ? 'В шкаф (отмечено)' : 'Убрать в шкаф');
-            cardEl.find('.nnb-acc-save-pill').css({
-                'border-color': isSave ? 'var(--SmartThemeQuoteColor, #8b78c4)' : 'var(--SmartThemeBorderColor)',
-                'background': isSave ? 'color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 22%, transparent)' : 'transparent',
-            });
-
-            const wBtn = cardEl.find('.nnb-acc-wear-btn');
-            if (isWear) {
-                wBtn.addClass('nnb-btn-primary').html('<i class="fa-solid fa-check"></i> Надеть сейчас (выбрано)');
-            } else {
-                wBtn.removeClass('nnb-btn-primary').html('<i class="fa-solid fa-sparkles"></i> Надеть сейчас');
-            }
-        });
-
-        const totalWear = wearSet.size + boxWearSet.size;
-        const totalSave = new Set([...wearSet, ...saveSet]).size;
-        confirmBtn.html(`<i class="fa-solid fa-check"></i> Применить (надеть: ${totalWear}, в шкаф: ${totalSave})`);
-    };
-
-    const renderAccentSlides = url => {
-        cardsHost.empty();
-        dotsRow.empty();
-        const hasUrl = !!url;
-        const imgs = [];
-
-        accents.forEach((ac, i) => {
-            const kObj = ACCENT_KINDS[ac.kind] || ACCENT_KINDS.accessory;
-            const card = $('<div class="nnb-look nnb-accent-slide" style="display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:12px; cursor:pointer;"></div>');
-
-            // Верхняя панель карточки: галочка «☑️ Убрать в шкаф» + кнопка «✨ Надеть сейчас»
-            const topBar = $('<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;"></div>');
-            const savePill = $(`
-                <label class="nnb-acc-save-pill" style="display:inline-flex; align-items:center; gap:7px; padding:5px 10px; border-radius:8px; border:1px solid var(--SmartThemeBorderColor); cursor:pointer; user-select:none; font-size:0.86em;">
-                    <input type="checkbox" class="nnb-acc-save-cb" style="width:17px !important; height:17px !important; margin:0 !important; cursor:pointer; accent-color:var(--SmartThemeQuoteColor, #8b78c4); display:inline-block !important; opacity:1 !important; appearance:auto !important; -webkit-appearance:checkbox !important;">
-                    <span class="nnb-acc-save-label">Убрать в шкаф</span>
-                </label>
-            `);
-            savePill.on('click', e => e.stopPropagation());
-            savePill.find('.nnb-acc-save-cb').on('change', function (e) {
-                e.stopPropagation();
-                if ($(this).prop('checked')) saveSet.add(i);
-                else saveSet.delete(i);
-                updateAccentsUI();
-            });
-
-            const wearBtn = $('<div class="menu_button nnb-acc-wear-btn" style="padding:5px 12px; font-size:0.86em; margin:0;"></div>');
-            wearBtn.on('click', e => {
-                e.stopPropagation();
-                if (wearSet.has(i)) wearSet.delete(i);
-                else { wearSet.add(i); saveSet.add(i); }
-                updateAccentsUI();
-            });
-
-            topBar.append(savePill, wearBtn);
-            card.append(topBar);
-
-            const singleAccUrl = (ac.isSingleImage && ac.image) ? ac.image : (Array.isArray(a.individualAccentImages) && a.individualAccentImages[i]) ? a.individualAccentImages[i] : null;
-            if (singleAccUrl) {
-                const img = $('<div class="nnb-card-img" style="border-radius:10px; overflow:hidden; width:100%; aspect-ratio:1/1; max-height:320px; margin:2px auto;"></div>');
-                applyCrop(img, singleAccUrl, { x: 0, y: 0, w: 1, h: 1 }, 1);
-                card.append(img);
-            } else if (hasUrl && i < n) {
-                const img = $('<div class="nnb-card-img" style="border-radius:10px; overflow:hidden; width:100%; aspect-ratio:1/1; max-height:320px; margin:2px auto;"></div>');
-                applyCrop(img, url, cellOf(i), layoutOf().rows === 2 ? 2 / 3 : 1.5);
-                card.append(img);
-                imgs.push(img);
-            }
-
-            card.append($('<div style="font-size:0.78em; text-transform:uppercase; opacity:0.7; letter-spacing:0.06em;"></div>').text(`${kObj.icon} ${kObj.name}`));
-            card.append($('<div class="nnb-look-title" style="font-size:1.05em;"></div>').text(`«${ac.title}»`));
-            if (ac.desc) card.append($('<div class="nnb-look-desc"></div>').text(ac.desc));
-
-            // Переключение только кнопками-стрелками ◀ и ▶ (без свайпов)
-
-            card.on('click', () => {
-                if (saveSet.has(i)) saveSet.delete(i);
-                else saveSet.add(i);
-                updateAccentsUI();
-            });
-
-            cardsHost.append(card);
-            dotsRow.append($('<span tabindex="0"></span>').on('click', () => { currentSlide = i; updateAccentsUI(); }));
-        });
-
-        updateAccentsUI();
-
-        if (hasUrl && imgs.length && typeof Image === 'function') {
-            const probe = new Image();
-            probe.onload = async () => {
-                const ratio = probe.naturalWidth / probe.naturalHeight || 1.5;
-                const crops = await smartCrops(url, n, 'accents', layoutOf());
-                imgs.forEach((elImg, idx) => {
-                    applyCrop(elImg, url, crops[idx] || cellOf(idx), ratio);
-                    if (crops.bg) elImg.css('background-color', crops.bg);
-                });
-            };
-            probe.src = url;
-        }
-    };
-
-    prevBtn.on('click', () => { if (currentSlide > 0) { currentSlide--; updateAccentsUI(); } });
-    nextBtn.on('click', () => { if (currentSlide < accents.length - 1) { currentSlide++; updateAccentsUI(); } });
-    saveAllAccBtn.on('click', () => {
-        if (saveSet.size === accents.length) saveSet.clear();
-        else accents.forEach((_, idx) => saveSet.add(idx));
-        updateAccentsUI();
-    });
-
-    if (visual && !a.accentImage && !a.accentImageFailed) {
-        cardsHost.html('<div class="nnb-pop-sub nnb-wait" style="padding:20px; text-align:center;">🎨 Рисую штрихи…</div>');
-        ensurePicture('accents', false, url => renderAccentSlides(url || ''));
-    } else if (accents.length) {
-        renderAccentSlides(visual ? (a.accentImage || '') : '');
-    }
-
-    const fresh = wearableBox(st).filter(x => !accents.some(ac => ac.title.toLowerCase() === x.title.toLowerCase()));
-    if (fresh.length) {
-        el.append('<div class="nnb-pop-sub nnb-box-head" style="margin-top:6px;">🎁 Или добавь из своих готовых штрихов / шкатулки (можно несколько):</div>');
-        const boxRow = $('<div class="nnb-chips-row"></div>');
-        fresh.forEach(x => {
-            const ch = $('<div class="nnb-travel-chip" tabindex="0"></div>').text(`${icon(x.kind)} ${x.title}`).attr('title', x.origin || x.desc || '');
-            ch.on('click', () => {
-                if (boxWearSet.has(x)) {
-                    boxWearSet.delete(x);
-                    ch.removeClass('active');
-                } else {
-                    boxWearSet.add(x);
-                    ch.addClass('active');
-                }
-                updateAccentsUI();
-            });
-            boxRow.append(ch);
-        });
-        el.append(boxRow);
-    }
-
-    let accentActionHandled = false;
-    backToLooksBtn.off('click').on('click', async () => {
-        accentActionHandled = true;
-        closePopupOf(el);
-        a.status = 'choosing';
-        await commit();
-        await showWardrobePopup();
-    });
-
-    confirmBtn.on('click', async () => {
-        accentActionHandled = true;
-        closePopupOf(el);
-        const wornFromNew = [...wearSet].map(idx => accents[idx]).filter(Boolean);
-        const wornFromBox = [...boxWearSet].map(x => ({
-            id: x.id,
-            kind: x.kind === 'find' ? 'pocket' : x.kind,
-            title: x.title,
-            desc: x.desc,
-            origin: x.origin,
-            image: x.image || '',
-            crop: x.crop || null,
-            effects: '',
-            fromBox: true,
-        }));
-        const allWear = [...wornFromNew, ...wornFromBox];
-        const allSave = [...saveSet].map(idx => accents[idx]).filter(Boolean);
-        await chooseAccent(allWear[0] || null, allWear.slice(1), allSave);
-    });
-
-    noneBtn.on('click', async () => {
-        accentActionHandled = true;
-        closePopupOf(el);
-        const allSave = [...saveSet].map(idx => accents[idx]).filter(Boolean);
-        await chooseAccent(null, [], allSave);
-    });
-
-    const bottomBackBtn = $('<div class="menu_button" style="padding:8px 12px;"><i class="fa-solid fa-arrow-left"></i> Назад к нарядам</div>').on('click', async () => {
-        accentActionHandled = true;
-        closePopupOf(el);
-        a.status = 'choosing';
-        await commit();
-        await showWardrobePopup();
-    });
-
-    el.append($('<div class="nnb-pop-row" style="margin-top:10px; gap:8px; flex-wrap:wrap;"></div>').append(bottomBackBtn, confirmBtn, noneBtn));
-    if (!(await openPopup(el, visual))) {
-        if (!accentActionHandled) await chooseAccent(null);
-    } else if (!accentActionHandled && st?.map?.pendingTravel) {
-        await chooseAccent(null);
-    }
-}
 
 // ---------- 🎰 Находки и варианты (гача) ----------
 const RARITIES = [
@@ -15936,7 +14951,6 @@ async function openGachaLauncher() {
         '🌸 Духи и косметика',
         '🛋 Декор и уют для дома',
         '📚 Книги и редкие издания',
-        '🎁 Подарок для персонажа',
         '🕰 Винтаж и диковинки',
     ].forEach(preset => {
         const cleanP = preset.replace(/^[^а-яА-Яa-zA-Z]+/, '').trim();
@@ -16174,7 +15188,7 @@ async function chooseFind(i) {
     const where = [a.place, a.date ? formatDate(a.date) : ''].filter(Boolean).join(', ');
     const newItem = {
         id: st.wardrobe.nextItemId++, kind: findKind(`${x.title} ${a.place || ''}`), title: x.title, desc: x.desc, en: x.en || '', origin: where ? `находка: ${where}` : 'находка',
-        rarity: x.rarity, hook: x.hook, price: x.price, buyPrice: cost, onCounter: false, image: itemImageUrl, crop, imageLayout: isSingleItemImg ? { rows: 1, cols: 1 } : (a.imageLayout || null), isSingleImage: isSingleItemImg, at: len,
+        rarity: x.rarity, hook: x.hook, price: x.price, image: itemImageUrl, crop, imageLayout: isSingleItemImg ? { rows: 1, cols: 1 } : (a.imageLayout || null), isSingleImage: isSingleItemImg, at: len,
     };
     st.wardrobe.box.push(newItem);
     if (/одежд|плать|пальто|куртк|костюм|тренч|юбк|блуз|свитер|кардиган|пижам|бель[её]|рубашк|брюк|джинс/i.test(`${x.title} ${a.place || ''}`)) {
@@ -16198,7 +15212,7 @@ async function chooseFind(i) {
     }
     await commit();
     const r = rarityOf(x.rarity);
-    toastr.success(`${r.icon} ${escapeHtml(r.name)}: «${escapeHtml(x.title)}» — в личной шкатулке${escapeHtml(spentText)}. Можно выставить на прилавок в один клик!`, '🎰 Находки', { escapeHtml: false, timeOut: 7000 });
+    toastr.success(`${r.icon} ${escapeHtml(r.name)}: «${escapeHtml(x.title)}» — в личной шкатулке${escapeHtml(spentText)}.`, '🎰 Находки', { escapeHtml: false, timeOut: 7000 });
     return true;
     } catch (e) {
         if (!nnbIsStopError(e)) {
@@ -16265,7 +15279,6 @@ function revealPrompt(st) {
         '[OOC: Roleplay paused. You are NOT writing a character reply now. You are the author\'s assistant. Write in Russian.',
         `${names.user} chose the outfit «${a.look.title}» — ${a.look.desc}${a.occasion ? ` (for: ${a.occasion})` : ''}.`,
         a.look.effects ? `Intended consequences: ${a.look.effects}.` : '',
-        a.accent ? `Finishing touch: ${a.accent.title}${a.accent.effects ? ` (intended: ${a.accent.effects})` : ''}.` : '',
         'Reread the chat: how did this choice actually play out in the scene?' + arcs,
         'Reply with lines, no explanations:',
         'RESULT: the outcome in 1–2 sentences, with humour and warmth — who reacted how and what this look will be remembered for',
@@ -16291,14 +15304,9 @@ async function revealOutfit(st) {
         occasion: a.occasion, title: a.look.title, desc: a.look.desc, effects: a.look.effects,
         result: result || 'Сцена прошла — каждый запомнил этот образ по-своему.',
         others: (a.options || []).filter(o => o !== a.look).map(o => ({ title: o.title, effects: o.effects })),
-        accent: a.accent ? { kind: a.accent.kind, title: a.accent.title, effects: a.accent.effects || '', origin: a.accent.origin || '' } : null,
-        otherAccents: (a.accents || []).filter(x => !a.accent || x.title !== a.accent.title).map(x => ({ kind: x.kind, title: x.title, effects: x.effects })),
         image: a.image || '',
         date: st.time.date || '', stimuli: res.stimuli || 0,
     };
-    if (a.accent?.kind === 'stone') {
-        st.wardrobe.aura = { title: a.accent.title, desc: a.accent.desc || '', effects: a.accent.effects || '', until: st.time.date ? addDays(st.time.date, 3) : '', untilMsg: (ctx().chat?.length ?? 0) + 40 };
-    }
     pushWardrobeHistory(st, entry);
     st.wardrobe.active = null;
     if (st.direction.time && st.time.date) addEvent(st, st.time.date, `Образ «${entry.title}»${entry.occasion ? ` (${entry.occasion})` : ''}: ${entry.result}`);
@@ -16781,11 +15789,9 @@ function revealCard(entry) {
     el.append($('<div class="nnb-look-title"></div>').text(`«${entry.title}»${entry.occasion ? ` — ${entry.occasion}` : ''}`));
     el.append($('<div class="nnb-pop-result"></div>').text(entry.result));
     if (entry.effects) el.append($('<div class="nnb-pop-sub"></div>').text('Задумано было: ' + entry.effects));
-    if (entry.accent) el.append($('<div class="nnb-pop-sub"></div>').text(`${(ACCENT_KINDS[entry.accent.kind] || ACCENT_KINDS.accessory).icon} Штрих «${entry.accent.title}»${entry.accent.effects ? `: ${entry.accent.effects}` : ''}`));
-    if (entry.others?.length || entry.otherAccents?.length) {
+    if (entry.others?.length) {
         const det = $('<details><summary>А что было бы, если…</summary></details>');
         (entry.others || []).forEach(o => det.append($('<div class="nnb-pop-other"></div>').text(`«${o.title}»: ${o.effects || 'реакции не записаны'}`)));
-        (entry.otherAccents || []).forEach(o => det.append($('<div class="nnb-pop-other"></div>').text(`${(ACCENT_KINDS[o.kind] || ACCENT_KINDS.accessory).icon} «${o.title}»: ${o.effects || 'реакции не записаны'}`)));
         el.append(det);
     }
     return el;
@@ -16807,9 +15813,6 @@ function unquote(t) {
     const m = t.match(/^[«"](.*)[»"]$/);
     return (m && !/[«»]/.test(m[1].replace(/«[^»]*»/g, '')) ? m[1] : t).trim();
 }
-function mapOn(st) {
-    return !!st?.direction?.map;
-}
 function findPlace(st, title) {
     const t = unquote(title).toLowerCase();
     return t ? st.map.places.find(p => p.title.toLowerCase() === t) : null;
@@ -16826,70 +15829,12 @@ function addPlace(st, line, origin) {
     return pl;
 }
 function buildMapSection(st) {
-    if (!mapOn(st)) return '';
+    if (!st) return '';
     const known = st.map.places.map(p => p.title).join('; ');
     return `Map of places. Already on the map: ${known || '(empty)'}.
 MAP: name | what the place is | 2–3 concrete hooks of the place separated by semicolons (an unusual detail, a colourful regular, a rumour or a micro-situation) — if a new place one can go to appeared in the chat and it is not on the map yet. Write it in Russian.
 HERE: name — if the characters are now at a place from the map; HERE: нигде — if they went somewhere that is not on the map.`;
 }
-function isGenericPlaceHint(text) {
-    const s = String(text || '').trim().toLowerCase();
-    if (!s) return false;
-    if (/^(како[еяй]-?нибудь|что-?нибудь|любо[ейя]|незнаком|интересн|новое место|куда-?нибудь)/i.test(s)) return true;
-    const genericWords = [
-        'достопримечательность', 'туристическое место', 'бар', 'паб', 'кафе', 'кофейня', 'ресторан', 'пекарня',
-        'кондитерская', 'парк', 'сквер', 'сад', 'музей', 'галерея', 'театр', 'кинотеатр', 'библиотека',
-        'книжный', 'книжный магазин', 'рынок', 'блошиный рынок', 'ярмарка', 'лавка', 'антикварная лавка',
-        'магазин', 'торговый центр', 'клуб', 'ночной клуб', 'пляж', 'набережная', 'смотровая площадка',
-        'храм', 'церковь', 'собор', 'замок', 'руины', 'лес', 'озеро', 'отель', 'гостиница', 'спа', 'спортзал',
-    ];
-    return genericWords.includes(s) || (s.split(/\s+/).length <= 3 && genericWords.some(w => s === w || s.endsWith(' ' + w) || s.startsWith(w + ' ')));
-}
-
-function mapSeedPrompt(st, customHint = '') {
-    const names = storyNames();
-    const t = st.time;
-    const when = [t.date ? `${formatDate(t.date)}, ${season(t.date).name}` : '', placeLine(st)].filter(Boolean).join('; ');
-    const known = st.map.places.map(p => p.title);
-    const hintInstruction = customHint
-        ? `The player asks to invent a place by request/category: «${customHint}». Do NOT record the request literally as «${customHint}» — invent a concrete, atmospheric, plausible name and description of such a place for this city/world (e.g. if the player wrote «бар» or «достопримечательность», invent a specific colourful bar or a specific landmark with its own name and character). Suggest 1 such place (or 2–3 if the player asked for several).`
-        : `Suggest ${known.length ? 4 : 5} places nearby where ${names.user} and the other characters could go in this story. The places differ in mood: cosy, crowded, secret, business-like, outdoors. Take into account the city or world, the genre, where the characters live and work and what was already mentioned in the chat. Real places only if they really exist in this city; otherwise invent plausible ones.`;
-    return [
-        '[OOC: Roleplay paused. You are NOT writing a character reply now. You are the author\'s assistant drawing a map of places for this story. Write names and descriptions in Russian.',
-        when ? `When and where: ${when}.` : '',
-        buildDirection(st),
-        hintInstruction,
-        'Give EVERY place 2–3 concrete hooks right away (points of interest, unusual details, local rumours, oddities or colourful regulars) that are interesting to latch onto in play.',
-        known.length ? `Already on the map (don't repeat): ${known.join(', ')}.` : '',
-        'Format, no explanations:',
-        'MAP: concrete place name | one sentence on what the place is | hook 1; hook 2; hook 3',
-    ].filter(Boolean).join('\n') + ']';
-}
-
-async function seedMap(customHint = '') {
-    let hint = typeof customHint === 'string' ? customHint.trim() : '';
-    const st0 = store();
-    if (!hint && st0?.map?.places?.length) {
-        const asked = await askText('Какое место добавить? Можешь написать просто тип места («достопримечательность», «бар», «книжный», «туристическое место») — модель сама придумает ему название и описание! Или оставь поле пустым, чтобы модель предложила 4 разных места вокруг.');
-        if (asked === null) return [];
-        hint = asked.trim();
-    }
-    const statusMsg = hint ? `🗺 Модель придумывает место («${hint}»)…` : '🗺 Модель набрасывает карту…';
-    const added = await withBusy(statusMsg, async st => {
-        const raw = await nnbGenerateFormatReply(mapSeedPrompt(st, hint));
-        st.lastRaw = String(raw ?? '');
-        const out = [];
-        for (const line of String(raw || '').replace(/\*\*/g, '').split(/\r?\n/)) {
-            const m = line.match(/^\s*MAP\s*[:：—–-]\s*(.+)$/i);
-            if (m) { const pl = addPlace(st, m[1], hint ? 'user' : 'start'); if (pl) out.push(pl); }
-        }
-        if (!out.length) nnbWarnModelFormat(raw, 'Модель не прислала места по формату — загляни в «Последний ответ модели»', '🗺 Карта');
-        else if (hint) toastr.success(`Добавлено на карту: ${out.map(p => `«${escapeHtml(p.title)}»`).join(', ')}`, '🗺 Карта', { escapeHtml: false });
-        return out;
-    });
-    return added || [];
-}
-
 async function checkPendingTravel() {
     const st = store();
     if (!st?.map?.pendingTravel) return;
@@ -16948,330 +15893,9 @@ async function finalizeTravel(pl, { skipDays = 0, companion = '' } = {}) {
     else if (typeof ctx().generate === 'function') ctx().generate('normal');
 }
 
-async function executeTravel(place, { skipDays = 0, companion = '', changeOutfit = false } = {}) {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    if (busy) return toastr.info('Модель уже занята — подожди пару секунд', 'Блокнот рассказчика');
-    let pl = place;
-    if (!pl?.title) return;
-
-    if (changeOutfit && st.direction.wardrobe) {
-        st.map.pendingTravel = {
-            placeId: pl.id || null,
-            title: pl.title,
-            desc: pl.desc || '',
-            hooks: pl.hooks || '',
-            skipDays,
-            companion: companion || '',
-        };
-        await ctx().saveMetadata();
-        const occasion = `поездка: ${pl.title}`;
-        const ok = await withBusy(`👗 Подбираем наряды для: ${pl.title}…`, s2 => generateOutfits(s2, occasion));
-        if (ok) presentLooks();
-        else {
-            delete st.map.pendingTravel;
-            await ctx().saveMetadata();
-        }
-        return;
-    }
-    await finalizeTravel(pl, { skipDays, companion });
-}
-
-async function openTravelModal(place, customText) {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    if (busy) return toastr.info('Модель уже занята — подожди пару секунд', 'Блокнот рассказчика');
-
-    let pl = place;
-    if (!pl && customText) {
-        pl = findPlace(st, customText);
-        if (!pl && isGenericPlaceHint(customText)) {
-            const gen = await seedMap(customText);
-            pl = gen[0] || null;
-        }
-        if (!pl) pl = addPlace(st, customText, 'user') || { title: customText.trim(), desc: '' };
-    }
-    if (!pl?.title) return;
-
-    const el = $('<div class="nnb-pop nnb-travel-pop"></div>');
-    el.append($('<h3></h3>').text(`🧳 Сборы: ${pl.title}`));
-
-    const metaParts = [];
-    if (pl.desc) metaParts.push(pl.desc);
-    if (pl.visits) metaParts.push(`бывали здесь: ${pl.visits}×`);
-    if (metaParts.length) el.append($('<div class="nnb-pop-sub"></div>').text(metaParts.join(' · ')));
-
-    // 1. Когда отправляемся
-    el.append('<div class="nnb-travel-sec-title">📅 Когда отправляемся?</div>');
-    const timeChips = $('<div class="nnb-chips-row nnb-travel-chips"></div>');
-    let skipDays = 0;
-
-    const timeOptions = [
-        { label: '☀️ Сегодня', days: 0 },
-        { label: '🌅 Завтра', days: 1 },
-        { label: '📅 Через 2 дня', days: 2 },
-        { label: '⏳ Через неделю', days: 7 },
-    ];
-
-    const dateHint = $('<div class="nnb-pop-sub nnb-travel-date-hint"></div>');
-    const updateDateHint = () => {
-        if (!st.direction.time || !st.time.date) {
-            dateHint.text(skipDays === 0 ? 'Текущий день истории' : skipDays === 1 ? 'Сцена начнётся на следующий день' : `Сцена начнётся через ${daysWord(skipDays)}`);
-            return;
-        }
-        const targetDate = addDays(st.time.date, skipDays);
-        dateHint.text(`Дата: ${weekday(targetDate)}, ${formatDate(targetDate)}${skipDays > 0 ? ` (+${daysWord(skipDays)})` : ' (сегодня)'}`);
-    };
-
-    const customDaysChip = $('<div class="nnb-travel-chip" tabindex="0">✏️ Свой срок…</div>');
-    const customDaysInput = $('<input type="number" min="1" max="365" class="text_pole nnb-travel-custom-days" style="display:none; width:75px; margin:0 4px;" placeholder="дней">');
-
-    timeOptions.forEach(opt => {
-        const chip = $('<div class="nnb-travel-chip" tabindex="0"></div>').text(opt.label);
-        if (opt.days === skipDays) chip.addClass('active');
-        chip.on('click', () => {
-            skipDays = opt.days;
-            customDaysInput.val('').hide();
-            timeChips.find('.nnb-travel-chip').removeClass('active');
-            chip.addClass('active');
-            updateDateHint();
-        });
-        timeChips.append(chip);
-    });
-
-    customDaysChip.on('click', () => {
-        timeChips.find('.nnb-travel-chip').removeClass('active');
-        customDaysChip.addClass('active');
-        customDaysInput.show().trigger('focus');
-        skipDays = Math.max(1, Number(customDaysInput.val()) || 1);
-        updateDateHint();
-    });
-    customDaysInput.on('input change', () => {
-        skipDays = Math.max(1, Number(customDaysInput.val()) || 1);
-        updateDateHint();
-    });
-    timeChips.append(customDaysChip, customDaysInput);
-    el.append(timeChips, dateHint);
-    updateDateHint();
-
-    // 2. Что надеть
-    let changeOutfit = false;
-    if (st.direction.wardrobe) {
-        el.append('<div class="nnb-travel-sec-title">👗 Что надеть?</div>');
-        const wardChips = $('<div class="nnb-chips-row nnb-travel-chips"></div>');
-        const wardHint = $('<div class="nnb-pop-sub nnb-travel-ward-hint"></div>');
-
-        const curOutfit = st.wardrobe?.active?.status === 'worn' ? st.wardrobe.active.look.title : '';
-        const keepChip = $('<div class="nnb-travel-chip active" tabindex="0">🧥 Пойти как есть</div>');
-        const changeChip = $('<div class="nnb-travel-chip" tabindex="0">✨ Подобрать наряд под место</div>');
-
-        const updateWardHint = () => {
-            if (!changeOutfit) {
-                wardHint.text(curOutfit ? `Сейчас надето: «${curOutfit}»` : 'Без смены наряда');
-            } else {
-                wardHint.text(`Перед отправлением откроется выбор образов для «${pl.title}»`);
-            }
-        };
-
-        keepChip.on('click', () => {
-            changeOutfit = false;
-            keepChip.addClass('active');
-            changeChip.removeClass('active');
-            updateWardHint();
-        });
-        changeChip.on('click', () => {
-            changeOutfit = true;
-            changeChip.addClass('active');
-            keepChip.removeClass('active');
-            updateWardHint();
-        });
-
-        wardChips.append(keepChip, changeChip);
-        el.append(wardChips, wardHint);
-        updateWardHint();
-    }
-
-    // 3. С кем идём
-    el.append('<div class="nnb-travel-sec-title">👥 Кто с нами?</div>');
-    const compChips = $('<div class="nnb-chips-row nnb-travel-chips"></div>');
-    let companion = '';
-
-    const soloChip = $('<div class="nnb-travel-chip active" tabindex="0">🚶 В одиночку</div>');
-    compChips.append(soloChip);
-
-    const names = storyNames();
-    const candidateCompanions = [];
-    (st.npcs || []).filter(n => n.favorite).forEach(n => {
-        if (n.name && !candidateCompanions.includes(n.name)) candidateCompanions.push(n.name);
-    });
-    if (!st.worldProfile?.freeWorld) {
-        (names.chars || []).forEach(cName => {
-            if (cName && !candidateCompanions.includes(cName)) candidateCompanions.push(cName);
-        });
-    }
-    (st.npcs || []).slice(0, 8).forEach(n => {
-        if (n.name && !candidateCompanions.includes(n.name)) candidateCompanions.push(n.name);
-    });
-
-    candidateCompanions.forEach(cName => {
-        const chip = $('<div class="nnb-travel-chip" tabindex="0"></div>').text(`С ${cName}`);
-        chip.on('click', () => {
-            companion = cName;
-            compChips.find('.nnb-travel-chip').removeClass('active');
-            chip.addClass('active');
-            compInput.val(cName);
-        });
-        compChips.append(chip);
-    });
-
-    const compInput = $('<input type="text" class="text_pole nnb-travel-comp-input" placeholder="Или напиши имя/компанию…">');
-    soloChip.on('click', () => {
-        companion = '';
-        compChips.find('.nnb-travel-chip').removeClass('active');
-        soloChip.addClass('active');
-        compInput.val('');
-    });
-    compInput.on('input', () => {
-        companion = compInput.val().trim();
-        compChips.find('.nnb-travel-chip').removeClass('active');
-        if (!companion) soloChip.addClass('active');
-    });
-
-    el.append(compChips, compInput);
-
-    // 4. Кнопки
-    const actRow = $('<div class="nnb-pop-row nnb-travel-actions"></div>');
-    const goBtn = $('<div class="menu_button nnb-btn-primary" tabindex="0"><i class="fa-solid fa-person-walking"></i> Отправиться</div>');
-    const cancelBtn = $('<div class="menu_button" tabindex="0"><i class="fa-solid fa-xmark"></i> Отмена</div>');
-
-    goBtn.on('click', async () => {
-        closePopupOf(el);
-        await executeTravel(pl, { skipDays, companion, changeOutfit });
-    });
-    cancelBtn.on('click', () => closePopupOf(el));
-
-    actRow.append(goBtn, cancelBtn);
-    el.append(actRow);
-
-    await openPopup(el);
-}
-
-async function goToPlace(place, customText) {
-    return openTravelModal(place, customText);
-}
-
-function placeRow(st, pl, onGo, tools) {
-    const row = $('<div class="nnb-note nnb-place"><div class="nnb-place-main"><div class="nnb-npc-text"></div><div class="nnb-npc-status"></div></div></div>');
-    const here = st.map.current === pl.id;
-    if (here) row.addClass('nnb-place-here');
-    row.find('.nnb-npc-text').text(`${here ? '📍 ' : ''}${pl.title}`);
-    const meta = [pl.desc, here ? 'вы здесь' : pl.visits ? `уже бывали: ${pl.visits}×` : ''].filter(Boolean).join(' · ');
-    if (meta) row.find('.nnb-npc-status').first().text(meta); else row.find('.nnb-npc-status').first().remove();
-    row.find('.nnb-place-main').css('cursor', 'pointer').on('click', () => onGo(pl));
-    if (tools) {
-        const act = $('<div class="nnb-actions"><i class="fa-solid fa-pen" title="Изменить"></i><i class="fa-solid fa-trash" title="Убрать с карты"></i></div>');
-        act.find('.fa-pen').on('click', async () => {
-            const t = await askText('Название места', pl.title);
-            if (t === null) return;
-            const d = await askText('Что это за место? (краткая подпись)', pl.desc);
-            if (d === null) return;
-            if (t.trim()) pl.title = t.trim();
-            pl.desc = d.trim();
-            await commit();
-        });
-        act.find('.fa-trash').on('click', async () => { st.map.places = st.map.places.filter(x => x !== pl); if (st.map.current === pl.id) st.map.current = null; await commit(); });
-        row.append(act);
-    }
-    return row;
-}
-function sortedPlaces(st) {
-    // сначала свежие находки сюжета, потом остальное по порядку
-    return [...st.map.places].sort((a, b) => (b.origin === 'story' && !b.visits) - (a.origin === 'story' && !a.visits) || a.id - b.id);
-}
-
-async function showMapPopup() {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    if (!mapOn(st)) {
-        st.direction.map = true;
-        ctx().saveMetadata();
-        renderDirection();
-        updateInjection();
-        placeMesButtons();
-    }
-    if (!st.map.places.length) {
-        const added = await seedMap();
-        if (!added.length) return;
-    }
-    const el = $('<div class="nnb-pop nnb-map-pop"><h3>🗺 Куда пойти?</h3></div>');
-    const homeBanner = $('<div class="nnb-note" style="display:flex; justify-content:space-between; align-items:center; gap:10px; border-color:var(--SmartThemeQuoteColor, #8b78c4); cursor:pointer; padding:8px 12px; margin-bottom:4px;"></div>');
-    homeBanner.append($('<div><b>🏠 Мой дом (Комната)</b><div class="nnb-npc-status">Расставить полученные предметы в интерьере (0 токенов) и обновить картинку комнаты</div></div>'));
-    homeBanner.append('<div class="menu_button nnb-btn-primary" style="margin:0; white-space:nowrap;"><i class="fa-solid fa-couch"></i> Открыть дом</div>');
-    homeBanner.on('click', () => { closePopupOf(el); openHomeModal(); });
-    el.append(homeBanner);
-    const go = async pl => { closePopupOf(el); await goToPlace(pl); };
-    const list = $('<div class="nnb-places"></div>');
-    sortedPlaces(st).forEach(pl => list.append(placeRow(st, pl, go, false)));
-    el.append(list);
-    const custom = $('<div class="nnb-pop-row nnb-map-custom"><input type="text" class="text_pole" placeholder="Свой вариант: куда идём?"><div class="menu_button"><i class="fa-solid fa-person-walking"></i> Пойти</div></div>');
-    const doCustom = async () => { const t = String(custom.find('input').val() || '').trim(); if (!t) return; closePopupOf(el); await goToPlace(null, t); };
-    custom.find('.menu_button').on('click', doCustom);
-    custom.find('input').on('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); doCustom(); } });
-    el.append(custom);
-    const bottomLinks = $('<div class="nnb-pop-row nnb-pop-links" style="gap:8px; flex-wrap:wrap;"></div>');
-    const findNewPlacesBtn = $('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-compass"></i> Найти новые места</div>').on('click', async () => {
-        closePopupOf(el);
-        const added = await seedMap();
-        if (added.length || store()?.map?.places?.length) {
-            await showMapPopup();
-        }
-    });
-    const openMapBookBtn = $('<div class="menu_button"><i class="fa-solid fa-book-open"></i> Карта в блокноте</div>').on('click', () => {
-        closePopupOf(el);
-        openBook('map');
-    });
-    bottomLinks.append(findNewPlacesBtn, openMapBookBtn);
-    el.append(bottomLinks);
-    await openPopup(el);
-}
-
-function renderMap(st) {
-    const root = $('#nnb_map_box').empty();
-    if (!mapOn(st)) return;
-    const m = st.map;
-    const det = $('<details open class="nnb-section"><summary></summary></details>');
-    det.find('summary').text(`🗺 Карта (${m.places.length})`);
-    const cur = m.places.find(p => p.id === m.current);
-    if (cur) det.append($('<div class="nnb-npc-status"></div>').text(`📍 Сейчас: ${cur.title}`));
-    if (!m.places.length) det.append('<div class="nnb-empty">Карта пока пустая. Набросай её — модель предложит несколько мест вокруг, а дальше карта будет расти сама, когда в сюжете появятся новые места.</div>');
-    sortedPlaces(st).forEach(pl => det.append(placeRow(st, pl, pl2 => { closeBook(); goToPlace(pl2); }, true)));
-    const btns = $('<div class="nnb-buttons"></div>');
-    btns.append($('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-house-chimney"></i> 🏠 Мой дом (Комната)</div>').on('click', () => { closeBook(); openHomeModal(); }));
-    btns.append($('<div class="menu_button"><i class="fa-solid fa-map"></i> Куда пойти?</div>').on('click', () => { closeBook(); showMapPopup(); }));
-    btns.append($(`<div class="menu_button"><i class="fa-solid fa-wand-magic-sparkles"></i> ${m.places.length ? 'Ещё мест' : 'Набросать карту'}</div>`).on('click', () => seedMap()));
-    btns.append($('<div class="menu_button"><i class="fa-solid fa-plus"></i> Добавить место</div>').on('click', async () => {
-        const t = await askText('Название места или просто идея («достопримечательность», «бар», «уютная кофейня» — если напишешь общую идею, модель сама придумает название и описание!)');
-        if (!t || !t.trim()) return;
-        if (isGenericPlaceHint(t.trim())) {
-            await seedMap(t.trim());
-            return;
-        }
-        const d = await askText('Что это за место? (краткая подпись — или оставь пустым, чтобы модель додумала описание сама)');
-        if (d === null) return;
-        if (!d.trim()) {
-            await seedMap(t.trim());
-            return;
-        }
-        addPlace(st, `${t.trim()} | ${d.trim()}`, 'user');
-        await commit();
-    }));
-    det.append(btns);
-    root.append(det);
-}
-
 // 🎁 Шкатулка и 🎰 находки — своя вкладка
 function boxOn(st) {
-    return accentsOn(st) || gachaOn(st);
+    return gachaOn(st);
 }
 function findThumb(x, size) {
     const el = $('<div class="nnb-card-img nnb-find-thumb"></div>').css({ width: size, height: size });
@@ -17315,211 +15939,33 @@ async function applyItemInScene(x, customAction) {
     else if (typeof ctx().generate === 'function') ctx().generate('normal');
 }
 
-async function giftItemToNpc(x, npcName) {
-    const st = store();
-    if (!st) return;
-    x.giftedTo = npcName.trim();
-    x.giftedAt = ctx().chat.length;
-    st.wardrobe.equipped = (st.wardrobe.equipped || []).filter(id => id !== x.id);
-    await commit();
-    const names = storyNames();
-    const text = `${FF_MARKER} ${names.user} gives «${x.title}» to ${x.giftedTo}. It is a gift (${x.origin || x.desc || 'a special thing'}). Describe the reaction of ${x.giftedTo} in character and how this gesture affects their relationship.]`;
-    setSceneAdvancePrompt(text);
-    toastr.success(`🎁 «${escapeHtml(x.title)}» теперь у ${escapeHtml(x.giftedTo)}`, 'Подарок', { escapeHtml: false, timeOut: 5000 });
-    const send = $('#send_but');
-    if (send.length) send.trigger('click');
-    else if (typeof ctx().generate === 'function') ctx().generate('normal');
-}
 
-async function promptGiftItem(x) {
-    const st = store();
-    if (!st) return;
-    const npcs = (st.npcs || []).map(n => n.name);
-    let target = '';
-    if (npcs.length) {
-        target = await askText(`Кому подарить «${x.title}»? Персонажи: ${npcs.join(', ')}`);
-    } else {
-        target = await askText(`Кому подарить «${x.title}»? Назови имя персонажа`);
-    }
-    if (!target || !target.trim()) return;
-    await giftItemToNpc(x, target.trim());
-}
 
-async function toggleItemOnCounter(x) {
-    const st = store();
-    if (!st) return;
-    if (x.onCounter) {
-        x.onCounter = false;
-        await commit();
-        toastr.info(`«${escapeHtml(x.title)}» убрано с прилавка в личную шкатулку`, '🎁 Личная шкатулка', { escapeHtml: false });
-    } else {
-        delete x.giftedTo;
-        delete x.giftedAt;
-        st.wardrobe.equipped = (st.wardrobe.equipped || []).filter(id => id !== x.id);
-        x.onCounter = true;
-        ensureCounterPrice(x, st);
-        await commit();
-        const profit = Math.max(0, x.sellPrice - (x.buyPrice || 0));
-        toastr.success(
-            `«${escapeHtml(x.title)}» выставлено на прилавок за <b>${escapeHtml(formatMoney(x.sellPrice, st))}</b>${x.buyPrice ? ` (чистая прибыль: +${escapeHtml(formatMoney(profit, st))})` : ''}`,
-            '🏪 Прилавок лавки',
-            { escapeHtml: false, timeOut: 6000 }
-        );
-    }
-}
 
-async function sellCounterItemNow(x, inScene = false) {
-    const st = store();
-    if (!st || !st.wardrobe.box.includes(x)) return;
-    ensureCounterPrice(x, st);
-    const revenue = x.sellPrice;
-    const profit = Math.max(0, revenue - (x.buyPrice || 0));
-    st.wallet.balance = (st.wallet.balance || 0) + revenue;
-    st.wardrobe.box = st.wardrobe.box.filter(y => y !== x);
-    if (st.direction.time && st.time.date) {
-        addEvent(st, st.time.date, `Продано в лавке: «${x.title}» за ${formatMoney(revenue, st)}`);
-    }
-    await commit();
-    toastr.success(
-        `Продано: «${escapeHtml(x.title)}» за <b>+${escapeHtml(formatMoney(revenue, st))}</b>${x.buyPrice ? ` (прибыль: +${escapeHtml(formatMoney(profit, st))})` : ''}! В кошельке: ${escapeHtml(formatMoney(st.wallet.balance, st))}`,
-        '💰 Выручка лавки',
-        { escapeHtml: false, timeOut: 7000 }
-    );
-    if (inScene) {
-        const names = storyNames();
-        const text = `${FF_MARKER} A visitor in the shop of ${names.user} buys an item from the counter «${x.title}»${x.desc ? ` (${x.desc})` : ''} for ${formatMoney(revenue, st)}.${x.hook ? ` The item's plot detail: ${x.hook}.` : ''} Describe a lively purchase scene: who exactly took an interest in this item, a short dialogue at the counter, the clink of coins/payment and an interesting detail or hook the buyer leaves behind. No SOLD tag needed — the money is already credited.]`;
-        setSceneAdvancePrompt(text);
-        closeBook();
-        const send = $('#send_but');
-        if (send.length) send.trigger('click');
-        else if (typeof ctx().generate === 'function') ctx().generate('normal');
-    }
-}
 
-async function nextShopCustomer() {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', '🏪 Лавка');
-    if (busy) return toastr.info('Модель уже занята — подожди пару секунд', '🏪 Лавка');
-    const customWish = await askText('Кто заглянет в лавку? (Оставь поле пустым — нейросеть сама придумает колоритного покупателя со своей историей, или напиши пожелание: например «богатый коллекционер», «странный незнакомец с вещью на продажу», «знакомый NPC»)');
-    if (customWish === null) return;
 
-    const names = storyNames();
-    const counter = shopCounterItems(st);
-    counter.forEach(x => ensureCounterPrice(x, st));
-    const counterDesc = counter.length
-        ? `Now on display for sale: ${counter.map(x => `«${x.title}» (price tag: ${formatMoney(x.sellPrice, st)}${x.desc ? `, ${x.desc}` : ''}${x.hook ? `; the item's story: ${x.hook}` : ''})`).join('; ')}.`
-        : `The counter is empty now or the goods are still being laid out — the buyer may ask for a rare thing to order, bring an unusual curiosity for appraisal/sale to ${names.user} or start an intriguing conversation.`;
-    const wishLine = customWish.trim() ? ` The player's wish for this visitor: ${customWish.trim()}.` : '';
-
-    const text = `${FF_MARKER} The bell over the door of the shop of ${names.user} rings — the next visitor comes in.${wishLine} ${counterDesc} Describe a lively, atmospheric scene: who exactly came in (looks, manner, a curious detail), how they look around at the counter, which goods on display interest them (or with what unusual offer/request they came to ${names.user}) and with what line your dialogue begins. Don't close the deal in a single post — let ${names.user} talk to the buyer, haggle or discuss the curiosity! Write it as a normal reply.]`;
-
-    setSceneAdvancePrompt(text);
-    closeBook();
-    toastr.info('Звенит колокольчик над дверью — в лавку заходит покупатель…', '🛎 Следующий покупатель', { timeOut: 5000 });
-    const send = $('#send_but');
-    if (send.length) send.trigger('click');
-    else if (typeof ctx().generate === 'function') ctx().generate('normal');
-}
 
 function showFind(x) {
     const st = store();
     const r = x.rarity ? rarityOf(x.rarity) : null;
     const isEquipped = (st?.wardrobe?.equipped || []).includes(x.id);
-    if (x.onCounter && st) ensureCounterPrice(x, st);
     const el = $('<div class="nnb-pop"></div>');
     if (x.image) el.append(findThumb(x, '240px').addClass('nnb-find-big' + (r ? ` nnb-rar nnb-rar-${x.rarity}` : '')));
     el.append($('<h3></h3>').text(`${(ACCENT_KINDS[x.kind] || ACCENT_KINDS.find).icon} ${x.title}`));
     let sub = [
         r ? `${r.stars} ${r.name}` : '',
-        x.onCounter ? `🏪 На прилавке за ${formatMoney(x.sellPrice, st)}` : (x.price ? `Куплено: ${x.price}` : ''),
-        x.giftedTo ? `🎁 у ${x.giftedTo}` : isEquipped ? '🎒 с собой' : '',
+        x.price ? `Куплено: ${x.price}` : '',
+        isEquipped ? '🎒 с собой' : '',
     ].filter(Boolean).join(' · ');
     if (sub) el.append($('<div class="nnb-pop-sub"></div>').text(sub));
     if (x.desc) el.append($('<div class="nnb-look-desc"></div>').text(x.desc));
     if (x.origin) el.append($('<div class="nnb-pop-sub"></div>').text(x.origin));
 
-    if (x.onCounter && st) {
-        const priceSec = $('<div style="margin:10px 0; padding:8px 10px; border-radius:8px; border:1px solid var(--SmartThemeBorderColor); background:color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 10%, transparent);"></div>');
-        const updatePriceLabel = () => {
-            const base = x.buyPrice || autoBasePrice(x, st);
-            const profit = Math.max(0, x.sellPrice - base);
-            priceInfo.html(`🏷 Цена продажи: <b>${escapeHtml(formatMoney(x.sellPrice, st))}</b> <span style="opacity:0.8;">(себестоимость: ${escapeHtml(formatMoney(base, st))}, наценка +${escapeHtml(formatMoney(profit, st))})</span>`);
-        };
-        const priceInfo = $('<div style="font-size:0.92em; margin-bottom:6px;"></div>');
-        updatePriceLabel();
-        const multRow = $('<div class="nnb-chips-row" style="gap:6px;"></div>');
-        [
-            { m: 1.2, label: 'Быстро (×1.2)' },
-            { m: 1.5, label: 'Обычная (×1.5)' },
-            { m: 2.5, label: 'Коллекционеру (×2.5)' },
-        ].forEach(preset => {
-            const btn = $('<div class="menu_button nnb-look-chip" style="padding:3px 8px; font-size:0.82em;"></div>').text(preset.label);
-            if (Math.abs((x.marginMult || 1.5) - preset.m) < 0.05) btn.addClass('active');
-            btn.on('click', async () => {
-                x.marginMult = preset.m;
-                x.sellPrice = calcAutoSellPrice(x, st, preset.m);
-                multRow.find('.nnb-look-chip').removeClass('active');
-                btn.addClass('active');
-                updatePriceLabel();
-                await commit();
-            });
-            multRow.append(btn);
-        });
-        const customPriceBtn = $('<div class="menu_button nnb-look-chip" style="padding:3px 8px; font-size:0.82em;"><i class="fa-solid fa-pen"></i> Своя цена</div>').on('click', async () => {
-            const val = await askText(`Какую цену поставить для «${x.title}» (в ${st.wallet.currency})?`, String(x.sellPrice));
-            if (val === null) return;
-            const num = parsePriceNumber(val);
-            if (num > 0) {
-                x.sellPrice = num;
-                multRow.find('.nnb-look-chip').removeClass('active');
-                updatePriceLabel();
-                await commit();
-            }
-        });
-        multRow.append(customPriceBtn);
-        priceSec.append(priceInfo, multRow);
-        el.append(priceSec);
-    }
-
     const acts = $('<div class="nnb-pop-row nnb-item-actions" style="flex-wrap:wrap; gap:6px;"></div>');
-    if (x.onCounter) {
-        const sellSceneBtn = $('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-comments-dollar"></i> Отыграть продажу в сцене</div>').on('click', async () => {
-            closePopupOf(el);
-            await sellCounterItemNow(x, true);
-        });
-        const sellQuickBtn = $('<div class="menu_button"><i class="fa-solid fa-coins"></i> Продать сразу (+в кошелёк)</div>').on('click', async () => {
-            closePopupOf(el);
-            await sellCounterItemNow(x, false);
-        });
-        const toPersonalBtn = $('<div class="menu_button"><i class="fa-solid fa-box-open"></i> Убрать в личную шкатулку</div>').on('click', async () => {
-            closePopupOf(el);
-            await toggleItemOnCounter(x);
-        });
-        acts.append(sellSceneBtn, sellQuickBtn, toPersonalBtn);
-    } else if (x.giftedTo) {
-        const reclaimBtn = $(`<div class="menu_button"><i class="fa-solid fa-rotate-left"></i> Вернуть в шкатулку</div>`);
-        reclaimBtn.on('click', async () => {
-            closePopupOf(el);
-            delete x.giftedTo;
-            delete x.giftedAt;
-            await commit();
-            toastr.info(`«${escapeHtml(x.title)}» возвращён в шкатулку`, 'Шкатулка', { escapeHtml: false });
-        });
-        acts.append(reclaimBtn);
-    } else {
-        const toCounterBtn = shopModeOn(st) ? $('<div class="menu_button"><i class="fa-solid fa-store"></i> На прилавок (на продажу)</div>').on('click', async () => {
-            closePopupOf(el);
-            await toggleItemOnCounter(x);
-        }) : null;
         const eqBtn = $(`<div class="menu_button"><i class="fa-solid fa-briefcase"></i> ${isEquipped ? 'Убрать в шкатулку' : 'Взять с собой'}</div>`);
         eqBtn.on('click', async () => {
             closePopupOf(el);
             await toggleEquipped(x);
-        });
-        const giftBtn = $('<div class="menu_button"><i class="fa-solid fa-gift"></i> Подарить…</div>');
-        giftBtn.on('click', async () => {
-            closePopupOf(el);
-            await promptGiftItem(x);
         });
         const applyBtn = $('<div class="menu_button"><i class="fa-solid fa-wand-magic-sparkles"></i> Применить в сцене</div>');
         applyBtn.on('click', async () => {
@@ -17528,8 +15974,7 @@ function showFind(x) {
             if (act === null) return;
             await applyItemInScene(x, act.trim());
         });
-        if (toCounterBtn) acts.append(toCounterBtn); acts.append(eqBtn, giftBtn, applyBtn);
-    }
+        acts.append(eqBtn, applyBtn);
 
     el.append(acts);
     openPopup(el);
@@ -17592,7 +16037,7 @@ function renderBox(st) {
             det.append($('<div class="nnb-npc-status"></div>').text(`Прокруток на этом посте: ${left} из ${GACHA_LIMIT}${left ? '' : ' (снова — со следующим постом)'} · до гарантированной эпической: ${Math.max(1, GACHA_PITY - (g.pity || 0))}`));
             const btns = $('<div class="nnb-buttons" style="display:flex; gap:6px; flex-wrap:wrap; margin:6px 0;"></div>');
             btns.append($('<div class="menu_button" style="flex:1;"><i class="fa-solid fa-gift"></i> Предметы (купить / найти)</div>').on('click', async () => {
-                const h = await askText('Где ищем или что за предмет? (например «оптовая закупка у старьёвщика для лавки», «блошиный рынок»). Оставь пустым — модель сама подстроится под сцену.');
+                const h = await askText('Где ищем или что за предмет? (например «книжный магазин», «блошиный рынок»). Оставь пустым — модель сама подстроится под сцену.');
                 if (h === null) return;
                 await runGachaRoll('items', h.trim());
             }));
@@ -17630,112 +16075,21 @@ function renderBox(st) {
                     if (send.length) send.trigger('click');
                     else if (typeof ctx().generate === 'function') ctx().generate('normal');
                 });
-                const mapBtn = $('<i class="fa-solid fa-map-location-dot" title="Добавить как место на карту"></i>').on('click', async () => {
-                    const pl = addPlace(st, `${c.title} | ${c.desc || c.detail || ''}`, 'user');
-                    if (pl) {
-                        await commit();
-                        toastr.success(`Место «${escapeHtml(pl.title)}» добавлено на карту!`, '🗺 Карта', { escapeHtml: false });
-                    } else {
-                        toastr.info('Это место уже есть на карте', '🗺 Карта');
-                    }
-                });
                 const delBtn = $('<i class="fa-solid fa-trash" title="Удалить"></i>').on('click', async () => {
                     g.choices = g.choices.filter(x => x !== c);
                     await commit();
                 });
-                acts.append(pinBtn, playBtn, mapBtn, delBtn);
+                acts.append(pinBtn, playBtn, delBtn);
                 det.append(row);
             });
         }
         root.append(det);
     }
 
-    // 3. 🏪 Прилавок лавки (только когда включён режим хозяйки лавки / продавца!)
-    if (shopModeOn(st)) {
-    const counterList = shopCounterItems(st);
-    const shopDet = $('<details open class="nnb-section"><summary></summary></details>');
-    shopDet.find('summary').text(`🏪 Прилавок лавки — на продажу (${counterList.length})`);
-    shopDet.append('<div class="nnb-npc-status">Посетители видят и покупают ТОЛЬКО товары с этого прилавка. Наценка (+50%) ставится автоматически, чтобы ты всегда была в плюсе без лишних подсчётов!</div>');
-    if (!counterList.length) {
-        shopDet.append('<div class="nnb-empty">Прилавок пока пуст. Нажми 🏪 на любой вещи в личной шкатулке ниже, чтобы выставить её на продажу с авто-наценкой, или добавь товар сразу на витрину.</div>');
-    }
-    [...counterList].reverse().forEach(x => {
-        ensureCounterPrice(x, st);
-        const r = x.rarity ? rarityOf(x.rarity) : null;
-        const base = x.buyPrice || autoBasePrice(x, st);
-        const profit = Math.max(0, x.sellPrice - base);
-        const row = $('<div class="nnb-note nnb-box-item"><div class="nnb-box-main"><div class="nnb-npc-text"></div><div class="nnb-npc-status"></div></div><div class="nnb-actions"></div></div>');
-        if (x.rarity) row.addClass(`nnb-rar nnb-rar-${x.rarity}`);
-        row.find('.nnb-npc-text').text(`${x.title}${r ? ` ${r.stars}` : ''} · ${formatMoney(x.sellPrice, st)}`);
-        const statusParts = [
-            x.buyPrice ? `закупка: ${formatMoney(x.buyPrice, st)} (прибыль +${formatMoney(profit, st)})` : `чистая прибыль +${formatMoney(x.sellPrice, st)}`,
-            x.desc,
-        ].filter(Boolean);
-        row.find('.nnb-npc-status').text(statusParts.join(' · '));
-        if (x.image) row.prepend(findThumb(x, '64px'));
-        row.find('.nnb-box-main, .nnb-find-thumb').css('cursor', 'pointer').on('click', () => showFind(x));
-
-        const acts = row.find('.nnb-actions');
-        const sellSceneIcon = $('<i class="fa-solid fa-comments-dollar" title="Отыграть покупку посетителем в сцене (+деньги в кошелёк)"></i>').on('click', async e => {
-            e.stopPropagation();
-            await sellCounterItemNow(x, true);
-        });
-        const sellQuickIcon = $('<i class="fa-solid fa-coins" title="Продать сразу (+деньги в кошелёк)"></i>').on('click', async e => {
-            e.stopPropagation();
-            await sellCounterItemNow(x, false);
-        });
-        const backToBoxIcon = $('<i class="fa-solid fa-box-open" title="Убрать с прилавка в личную шкатулку"></i>').on('click', async e => {
-            e.stopPropagation();
-            await toggleItemOnCounter(x);
-        });
-        const delIcon = $('<i class="fa-solid fa-trash" title="Удалить"></i>').on('click', async e => {
-            e.stopPropagation();
-            w.box = w.box.filter(y => y !== x);
-            await commit();
-        });
-        acts.append(sellSceneIcon, sellQuickIcon, backToBoxIcon, delIcon);
-        shopDet.append(row);
-    });
-    const addShopItemBtn = $('<div class="menu_button"><i class="fa-solid fa-store"></i> Добавить товар на прилавок</div>').on('click', async () => {
-        const t = await askText('Название товара для прилавка (например «Старинный латунный компас», «Флакон лунных духов»)');
-        if (!t || !t.trim()) return;
-        const d = await askText('Краткое описание или история диковинки (можно оставить пустым)');
-        if (d === null) return;
-        const p = await askText(`Закупочная цена (или оставь пустым — плагин сам назначит выгодную цену в ${st.wallet.currency})`);
-        if (p === null) return;
-        const buyCost = parsePriceNumber(p);
-        const item = {
-            id: w.nextItemId++,
-            kind: findKind(t),
-            title: t.trim(),
-            desc: d.trim(),
-            origin: 'товар лавки',
-            buyPrice: buyCost,
-            onCounter: true,
-            at: ctx().chat.length,
-        };
-        ensureCounterPrice(item, st);
-        w.box.push(item);
-        await commit();
-        toastr.success(`Товар «${escapeHtml(item.title)}» выставлен по цене ${escapeHtml(formatMoney(item.sellPrice, st))}!`, '🏪 Прилавок лавки', { escapeHtml: false });
-    });
-    const shopBtnsRow = $('<div class="nnb-buttons" style="display:flex; gap:6px; flex-wrap:wrap; margin-top:6px;"></div>');
-    const nextCustBtn = $('<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-bell-concierge"></i> Следующий покупатель</div>').on('click', () => nextShopCustomer());
-    shopBtnsRow.append(nextCustBtn, addShopItemBtn);
-    shopDet.append(shopBtnsRow);
-    root.append(shopDet);
-    }
-
-    // 4. 🎁 Личная шкатулка (личные вещи, не для продажи)
-    const personalList = (st.wardrobe.box || []).filter(x => !x.onCounter);
+    // 🎁 Личная шкатулка
+    const personalList = (st.wardrobe.box || []);
     const det = $('<details open class="nnb-section"><summary></summary></details>');
     det.find('summary').text(`🎁 Личная шкатулка (${personalList.length})`);
-    const autoBoxLabel = $('<label class="checkbox_label" style="margin:4px 0 6px; font-size:0.88em;"><input type="checkbox"> <span>Автоматически складывать полученные по сюжету долговечные вещи в шкатулку (без еды и сладостей)</span></label>');
-    autoBoxLabel.find('input').prop('checked', st.direction?.autoBoxItems === true).on('change', async function () {
-        st.direction.autoBoxItems = $(this).prop('checked');
-        await commit();
-    });
-    det.append(autoBoxLabel);
     const junkItems = personalList.filter(x => /(шоколад|карамел|конфет|леденец|леденц|мармелад|зефир|печень|пирожн|торт|булочк|круассан|хлеб|бутерброд|сэндвич|яблок|фрукт|морожен|жвачк|вафл|орех|фундук|кофе|какао|чай|сок|вода|вино|пиво|отдал[аи]?|раздал[аи]?|детям)/i.test(`${x.title} ${x.desc || ''} ${x.origin || ''}`));
     if (junkItems.length) {
         const cleanJunkBtn = $(`<div class="menu_button" style="margin-bottom:6px; font-size:0.84em;"><i class="fa-solid fa-broom"></i> Убрать случайную еду/сладости из шкатулки (${junkItems.length}: ${junkItems.map(j => j.title).slice(0, 3).join(', ')})</div>`).on('click', async () => {
@@ -17746,7 +16100,7 @@ function renderBox(st) {
         });
         det.append(cleanJunkBtn);
     }
-    if (!personalList.length) det.append('<div class="nnb-empty">Здесь хранятся только твои личные вещи, духи, подарки и украшения (посетители лавки на них не покушаются). Нажми 🏪 на любой вещи, если захочешь выставить её на прилавок.</div>');
+    if (!personalList.length) det.append('<div class="nnb-empty">Здесь будут храниться твои вещи и находки.</div>');
     [...personalList].reverse().forEach(x => {
         const row = $('<div class="nnb-note nnb-box-item"><div class="nnb-box-main"><div class="nnb-npc-text"></div><div class="nnb-npc-status"></div></div><div class="nnb-actions"><i class="fa-solid fa-pen" title="Изменить"></i><i class="fa-solid fa-trash" title="Убрать из шкатулки"></i></div></div>');
         if (x.rarity) row.addClass(`nnb-rar nnb-rar-${x.rarity}`);
@@ -17766,8 +16120,6 @@ function renderBox(st) {
         });
         if ((st.wardrobe.equipped || []).includes(x.id)) {
             row.find('.nnb-meta, .nnb-npc-status').prepend('<span class="nnb-item-badge nnb-badge-equipped">🎒 с собой</span> ');
-        } else if (x.giftedTo) {
-            row.find('.nnb-meta, .nnb-npc-status').prepend(`<span class="nnb-item-badge nnb-badge-gifted">🎁 у ${escapeHtml(x.giftedTo)}</span> `);
         }
         const quickAct = $('<i class="fa-solid fa-wand-magic-sparkles" title="Применить в сцене"></i>').on('click', async (e) => {
             e.stopPropagation();
@@ -17776,13 +16128,6 @@ function renderBox(st) {
             await applyItemInScene(x, act.trim());
         });
         row.find('.nnb-actions').prepend(quickAct);
-        if (shopModeOn(st)) {
-            const quickCounter = $('<i class="fa-solid fa-store" title="Выставить на прилавок лавки (с авто-наценкой)"></i>').on('click', async (e) => {
-                e.stopPropagation();
-                await toggleItemOnCounter(x);
-            });
-            row.find('.nnb-actions').prepend(quickCounter);
-        }
         row.find('.fa-trash').on('click', async () => {
             w.box = w.box.filter(y => y !== x);
             w.equipped = (w.equipped || []).filter(id => id !== x.id);
@@ -17796,7 +16141,7 @@ function renderBox(st) {
         if (!t || !t.trim()) return;
         const o = await askText('Откуда она? Можно оставить пустым');
         if (o === null) return;
-        const newItem = { id: w.nextItemId++, kind: findKind(t), title: t.trim(), desc: '', origin: o.trim(), onCounter: false, at: ctx().chat.length };
+        const newItem = { id: w.nextItemId++, kind: findKind(t), title: t.trim(), desc: '', origin: o.trim(), at: ctx().chat.length };
         w.box.push(newItem);
         await commit();
         if (wantImages() && canDrawScene()) {
@@ -17885,9 +16230,9 @@ function renderWardrobe(st) {
         det.append('<div class="nnb-empty">Модель сама предложит выбрать наряд, когда он будет важен для сцены. Или выбери из шкафа ниже.</div>');
     }
     const wardBtns = $('<div class="nnb-buttons" style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;"></div>');
-    wardBtns.append($(`<div class="menu_button"><i class="fa-solid fa-shirt"></i> Открыть шкаф и штрихи (${(w.closet || []).length})</div>`).on('click', openClosetPopup));
+    wardBtns.append($(`<div class="menu_button"><i class="fa-solid fa-shirt"></i> Открыть шкаф (${(w.closet || []).length})</div>`).on('click', openClosetPopup));
     wardBtns.append($('<div class="menu_button"><i class="fa-solid fa-wand-magic-sparkles"></i> Сгенерировать 5 новых образов</div>').on('click', () => promptGenerateNewOutfits()));
-    wardBtns.append($('<div class="menu_button"><i class="fa-solid fa-palette"></i> Нарисовать картинки шкафа и штрихов</div>').on('click', () => runDrawStarterVisuals(false)));
+    wardBtns.append($('<div class="menu_button"><i class="fa-solid fa-palette"></i> Нарисовать картинки шкафа</div>').on('click', () => runDrawStarterVisuals(false)));
     det.append(wardBtns);
 
     if ((w.closet || []).length) {
@@ -17900,15 +16245,15 @@ function renderWardrobe(st) {
             if (isWorn) row.css('border-color', 'var(--SmartThemeQuoteColor, #8b78c4)');
             if (item.image) {
                 const th = lookThumb(item, '72px', '104px');
-                th.css('cursor', 'pointer').on('click', () => wearFromCloset(item, '', true));
+                th.css('cursor', 'pointer').on('click', () => wearFromCloset(item));
                 row.append(th);
             }
-            const mid = $('<div style="flex:1; min-width:0; cursor:pointer;"></div>').on('click', () => wearFromCloset(item, '', true));
+            const mid = $('<div style="flex:1; min-width:0; cursor:pointer;"></div>').on('click', () => wearFromCloset(item));
             mid.append($('<div class="nnb-meta"></div>').text(`${item.category || 'Повседневный'}${item.season ? ` · ${item.season}` : ''}${isWorn ? ' · 👕 надето' : ''}`));
             mid.append($('<div class="nnb-npc-text" style="font-weight:600;"></div>').text(`«${item.title}»`));
             mid.append($('<div class="nnb-npc-status" style="font-size:0.84em;"></div>').text(item.desc));
             const acts = $('<div class="nnb-actions" style="display:flex; flex-direction:column; gap:5px;"></div>');
-            acts.append($('<i class="fa-solid fa-shirt" title="Надеть сейчас"></i>').on('click', () => wearFromCloset(item, '', true)));
+            acts.append($('<i class="fa-solid fa-shirt" title="Надеть сейчас"></i>').on('click', () => wearFromCloset(item)));
             if (item.image) acts.append($('<i class="fa-solid fa-download" title="Скачать картинку образа"></i>').on('click', (e) => { e.stopPropagation(); nnbDownloadItemImage(item); }));
             acts.append($('<i class="fa-solid fa-pen" title="Изменить"></i>').on('click', async () => {
                 const t = await askText('Название наряда', item.title);
@@ -17933,8 +16278,6 @@ function renderWardrobe(st) {
         det.append(clDet);
     }
 
-    // Готовые штрихи: Духи и Аксессуары с картинками прямо во вкладке Гардероба
-    det.append(renderReadyAccentsBlock(st, () => renderPanel()));
 
     const aura = auraInjection(st);
     if (aura) det.append($('<div class="nnb-npc-status" style="margin-top:8px;"></div>').text(`💎 Сейчас действует талисман: ${w.aura.title}${w.aura.effects ? ` — ${w.aura.effects}` : ''}`));
@@ -18168,6 +16511,14 @@ async function processReplyTags() {
 
     let modified = false;
 
+    // Удаляем старые служебные метки предметов и дома из обычного ответа, не затрагивая формат ITEM в гаче.
+    const legacyItemTag = /<!--[ \t]*(?:DROP_?ITEM|ITEM|HOME_?ROOM)(?:[ \t]*\[[^\]\r\n]*\])?[ \t]*[:：—–-][\s\S]*?-->|\[(?:DROP_?ITEM|ITEM|HOME_?ROOM)(?:[ \t]*\[[^\]\r\n]*\])?[ \t]*[:：—–-][^\]\r\n]*\]|^[ \t]*(?:DROP_?ITEM|ITEM|HOME_?ROOM)(?:[ \t]*\[[^\]\r\n]*\])?[ \t]*[:：—–-][^\r\n]*(?:\r?\n|$)/gim;
+    const hadLegacyItemTag = legacyItemTag.test(msg.mes);
+    if (hadLegacyItemTag) {
+        msg.mes = msg.mes.replace(legacyItemTag, '').trimEnd();
+        modified = true;
+    }
+
     let relLineCut = false;
     // 0. Модель иногда дописывает в конец поста «счётчик отношений»: [❤️ Кайлар: дружба 11/100 (+1 — …), романтика 0/100].
     // Шкалы ведёт сам блокнот, в тексте ролевой им не место — вырезаем строку (и оставшийся после неё разделитель).
@@ -18203,53 +16554,21 @@ async function processReplyTags() {
             .trimEnd();
     }
 
-    // 1b. Process shop SOLD tags (<!--SOLD: название--> or <!--ПРОДАНО: название-->)
-    const soldRegex = /<!--\s*(?:SOLD|ПРОДАНО)\s*[:：]\s*([^>]+?)\s*-->/gi;
-    let soldMatch;
-    const soldTitles = [];
-    while ((soldMatch = soldRegex.exec(msg.mes)) !== null) {
-        soldTitles.push(soldMatch[1].trim().replace(/^[«"']|[»"']$/g, ''));
-    }
-    if (soldTitles.length) {
-        msg.mes = msg.mes.replace(soldRegex, '').trimEnd();
+    // Старые служебные отметки продажи скрываем, не изменяя предметы и баланс.
+    const legacySoldTag = /<!--\s*(?:SOLD|ПРОДАНО)\s*[:：][\s\S]*?-->/gi;
+    if (legacySoldTag.test(msg.mes)) {
+        msg.mes = msg.mes.replace(legacySoldTag, '').trimEnd();
         modified = true;
-        const counter = shopCounterItems(st);
-        const soldReport = [];
-        for (const rawTitle of soldTitles) {
-            const key = rawTitle.toLowerCase();
-            const found = counter.find(x => x.title.toLowerCase() === key || x.title.toLowerCase().includes(key) || key.includes(x.title.toLowerCase()));
-            if (found) {
-                ensureCounterPrice(found, st);
-                const rev = found.sellPrice;
-                st.wallet.balance = (st.wallet.balance || 0) + rev;
-                st.wardrobe.box = st.wardrobe.box.filter(y => y !== found);
-                counter.splice(counter.indexOf(found), 1);
-                if (st.direction.time && st.time.date) {
-                    addEvent(st, st.time.date, `Продано с витрины: «${found.title}» за ${formatMoney(rev, st)}`);
-                }
-                soldReport.push(`💰 Продано «${escapeHtml(found.title)}» (+${escapeHtml(formatMoney(rev, st))})`);
-            }
-        }
-        if (soldReport.length) {
-            await c.saveMetadata();
-            toastr.success(`${soldReport.join('<br>')}<br>В кошельке: <b>${escapeHtml(formatMoney(st.wallet.balance, st))}</b>`, '🏪 Выручка лавки', { escapeHtml: false, timeOut: 8000 });
-        }
     }
 
-    // 1c. Process real-time SPARK / bodily state, status & dailyMood tag (<!--SPARK: 85 | статус | тонус-->)
+    // 1c. Process real-time SPARK / bodily state and status.
     const sparkRegex = /<!--\s*(?:SPARK|STATE)\s*[:：]\s*(\d{1,3})(?:\s*\|\s*([^|>]+?))?(?:\s*\|\s*([^>]+?))?\s*-->/gi;
     let sparkMatch;
     let lastSparkVal = null;
     let lastSparkStatus = '';
-    let lastSparkMood = '';
     while ((sparkMatch = sparkRegex.exec(msg.mes)) !== null) {
         lastSparkVal = Math.max(0, Math.min(100, Number(sparkMatch[1]) || 0));
         if (sparkMatch[2]) lastSparkStatus = sparkMatch[2].trim();
-        if (sparkMatch[3]) {
-            const cleanedMood = sparkMatch[3].replace(/^(?:тонус|настроение|mood)\s*[:=]\s*/i, '').trim();
-            const pm = parseDailyMoodValue(cleanedMood);
-            if (pm) lastSparkMood = pm;
-        }
     }
     if (lastSparkVal !== null) {
         msg.mes = msg.mes.replace(sparkRegex, '').trimEnd();
@@ -18258,7 +16577,6 @@ async function processReplyTags() {
         if (mc) {
             mc.spark = lastSparkVal;
             if (lastSparkStatus) mc.status = lastSparkStatus;
-            if (lastSparkMood && mc.dailyMood !== 'off') mc.dailyMood = lastSparkMood;
         }
     }
 
@@ -18280,7 +16598,7 @@ async function processReplyTags() {
         try {
             // Перестраиваем DOM-блок сообщения только если вырезались видимые текстовые метки [ACTIONS: ...],
             // а для невидимых HTML-комментариев <!--SPARK:...--> не дёргаем тяжёлый updateMessageBlock!
-            if ((hadVisibleActionsText || relLineCut) && typeof c.updateMessageBlock === 'function') {
+            if ((hadVisibleActionsText || relLineCut || hadLegacyItemTag) && typeof c.updateMessageBlock === 'function') {
                 c.updateMessageBlock(id, msg);
                 placeMesButtonsSoon(); // перерисовка поста стирает панель сцены под картинкой — возвращаем её
             }
@@ -18360,839 +16678,9 @@ function onMessageReceivedThink() {
 
 
 // ===================== 🌍 Создание мира и персонажа (Стартовый набор за 1 запрос) =====================
-const WORLD_PRESETS = {
-    countries: [
-        { code: 'UK', label: '🇬🇧 Великобритания', countryName: 'Великобритания', cities: ['Лондон', 'Эдинбург', 'Оксфорд', 'Брайтон', 'Тихий прибрежный городок в Корнуолле'] },
-        { code: 'US', label: '🇺🇸 США', countryName: 'США', cities: ['Нью-Йорк', 'Лос-Анджелес', 'Сиэтл', 'Бостон', 'Чикаго', 'Уютный городок в Новой Англии'] },
-        { code: 'JP', label: '🇯🇵 Япония', countryName: 'Япония', cities: ['Токио', 'Киото', 'Осака', 'Иокогама', 'Приморский городок на Хоккайдо'] },
-        { code: 'RU', label: '🇷🇺 Россия', countryName: 'Россия', cities: ['Москва', 'Санкт-Петербург', 'Владивосток', 'Калининград', 'Уютный южный приморский город'] },
-        { code: 'other', label: '🇪🇺 Европа / Азия', countryName: 'Франция', cities: ['Париж, Франция', 'Рим, Италия', 'Сеул, Южная Корея', 'Прага, Чехия', 'Вена, Австрия', 'Барселона, Испания'] },
-        { code: 'other', label: '✨ Авторский / Фэнтези', countryName: 'Авторский мир', cities: ['По лору карточки', 'Столица королевства', 'Вольный портовый город', 'Город при Академии магии', 'Неоновый мегаполис'] },
-    ],
-    seasons: [
-        { id: 'autumn', label: '🍂 Осень', date: '2024-10-12' },
-        { id: 'winter', label: '❄️ Зима', date: '2024-12-08' },
-        { id: 'spring', label: '🌸 Весна', date: '2025-04-14' },
-        { id: 'summer', label: '☀️ Лето', date: '2025-07-10' },
-    ],
-    homes: [
-        'Живёт в своей квартире (одна, без соседей)',
-        'Квартира прямо над собственной лавкой',
-        'Уютная маленькая студия в центре',
-        'Квартира с соседом / соседкой',
-        'Небольшой частный дом на тихой улочке',
-        'Просторный лофт / пентхаус с панорамными окнами',
-        'Комната в студенческом кампусе / общежитии',
-        'Уединённый загородный коттедж',
-    ],
-    startVibes: [
-        'Давно здесь живёт и знает район как свои пять пальцев',
-        'Только переехала и начинает жизнь с чистого листа',
-        'Приехала сюда в отпуск / длительную поездку',
-    ],
-    jobs: [
-        'Хозяйка лавки редкостей / антикварной лавки',
-        'Хозяйка небольшой книжной или цветочной лавки',
-        'Бариста в уютной кофейне',
-        'Иллюстратор / дизайнер на фрилансе',
-        'Журналистка / писательница',
-        'Студентка университета',
-        'Фотограф',
-        'Детектив / частный расследователь',
-        'Врач / психолог',
-        'Специалист в офисе / маркетолог',
-        'Музыкант / актриса',
-        'Преподаватель',
-        'Кондитер в пекарне',
-        'В свободном поиске (временно без работы)',
-    ],
-    hobbies: [
-        '📷 Фотография на плёнку',
-        '🧁 Выпечка и кулинария',
-        '📚 Чтение и букинистические лавки',
-        '🎨 Живопись и скетчинг',
-        '💃 Танцы и пластика',
-        '🧘‍♀️ Йога и пробежки по утрам',
-        '🎮 Видеоигры и настолки',
-        '🌿 Комнатные растения и садоводство',
-        '🎸 Музыка и коллекционирование винила',
-        '🕰 Блошиные рынки и винтаж',
-        '🌙 Ночные прогулки по городу',
-        '🧵 Мода и рукоделие',
-    ],
-    wealths: [
-        'Комфортный средний достаток',
-        'Бюджет впритык (копит на мечту)',
-        'Обеспеченная (ни в чём себе не отказывает)',
-    ],
-    pets: [
-        'Без питомца',
-        '🐈 Кот / кошка',
-        '🐕 Собака',
-        '🐦 Необычный питомец',
-    ],
-    charModes: [
-        { id: 'free', label: '🌍 Свободная игра без стартового любовного интереса (фокус на мире, а фаворита встретим по сюжету и отметим ❤️)', freeWorld: true },
-        { id: 'strangers', label: '✨ Ещё не знакомы с {{char}} (случайное пересечение)', freeWorld: false },
-        { id: 'colleagues', label: '💼 Коллеги / работаем или учимся вместе', freeWorld: false },
-        { id: 'neighbors', label: '🔑 Соседи по дому или улице', freeWorld: false },
-        { id: 'friends', label: '🤝 Старые друзья / хорошие знакомые', freeWorld: false },
-        { id: 'exes', label: '💔 Бывшие (сложная история в прошлом)', freeWorld: false },
-        { id: 'chat', label: '💬 Как задано в первом сообщении чата', freeWorld: false },
-    ],
-};
 
-function pickRandom(arr) {
-    return arr[Math.floor(Math.random() * arr.length)];
-}
 
-function isShopOwnerJob(jobStr) {
-    return /лавк|антиквар|редкост|магазин|бутик|витрин/i.test(String(jobStr || ''));
-}
 
-function buildWorldCreationPrompt(st, cfg) {
-    const names = storyNames();
-    const sName = cfg.date ? season(cfg.date).name : 'осень';
-    const hobbiesStr = (cfg.hobbies || []).join(', ') || 'прогулки по городу';
-    const charLine = cfg.freeWorld
-        ? `Game format: FREE EXPLORATION OF THE WORLD without a single starting favourite. Don't tie everything to ${names.char} — build a living environment around ${names.user}, including 1–2 charismatic new NPCs with potential for an interesting acquaintance or a romance line.`
-        : `Relationship with ${names.char} at the start: ${cfg.charRel}.`;
-    const hasShop = isShopOwnerJob(cfg.job);
-    const cur = detectCurrencyForPlace(cfg.countryCode, cfg.countryName, cfg.city);
-
-    return `[OOC: Roleplay paused. You are NOT writing a character reply now. You are the lead author creating the full starter pack of the world and the character (${names.user}) from the chosen parameters. Write all content in Russian except the parts explicitly requested in English.
-
-Starting parameters:
-— Setting: ${cfg.city}${cfg.countryName ? `, ${cfg.countryName}` : ''}.
-— Date and season: ${cfg.date ? `${formatDate(cfg.date)} (${sName})` : sName}.
-— Home of ${names.user}: ${cfg.home}.
-— Starting point: ${cfg.startVibe}.
-— Job / occupation of ${names.user}: ${cfg.job}.
-— Hobbies of ${names.user}: ${hobbiesStr}.
-— Means: ${cfg.wealth} (local currency: ${cur}).${cfg.pet && cfg.pet !== 'Без питомца' ? ` Pet at home: ${cfg.pet}.` : ''}
-— ${charLine}
-${buildDirection(st)}
-
-Generate the whole starter pack in one go strictly by the template below, no intros or explanations:
-
-1) Local colour and looks for the artist (2 lines):
-FLAVOR: 2–3 sentences about the local colour (food, currency, transport, weather in the season «${sName}», the atmosphere of the streets and local habits)
-APPEARANCE: the looks of ${names.user} in English for the artist — sex, age, hair, eyes, build, notable features
-
-2) 5 starting locations on the Map (the home of ${names.user}, the workplace/shop, a hobby place, a cosy cafe/bar and one unusual/secret place in the city). Give EVERY location 2–3 concrete plot hooks right away, separated by semicolons (an unusual detail, a rumour, a local oddity, a colourful regular or a micro-scene):
-MAP: place name | what the place is (1 sentence) | hook 1; hook 2; hook 3
-(exactly 5 MAP lines)
-
-3) 4 starting NPCs from the surroundings of ${names.user} (e.g.: a colleague/supplier/regular customer at work «${cfg.job}», a friend or neighbour, an acquaintance from the hobby «${hobbiesStr}», an interesting stranger/potential favourite) and their ties with ${names.user}:
-NPC [Name]: who they are, age, detailed looks, personality, biography and attitude to ${names.user} (3–6 sentences on one line)
-REL [${names.user} ↔ Name]: type of tie | what is between them now
-(4 pairs of NPC and REL lines)
-
-4) Starting wardrobe of ${names.user} for the season «${sName}» — exactly 5 outfits for different occasions (Повседневный, Рабочий, На выход, Домашний, По погоде), taking into account the means (${cfg.wealth}) and the job (${cfg.job}), with a short English description for drawing:
-${nnbOutfitStyleRules(names.user)}
-CLOSET: category (Повседневный|Рабочий|На выход|Домашний|По погоде) | name of the look | detailed description in Russian: every garment with colour and fabric, shoes, accessory, hairstyle (1–2 sentences) | English tags for the artist: every garment with its colour and fabric, shoes, accessory and hairstyle
-(exactly 5 CLOSET lines)
-
-5) 5 ready perfume options (finishing touches) for ${names.user} for different moods — with an English description of the bottle for drawing:
-PERF_ITEM: perfume name | description of the scent, notes and mood in Russian in 1 sentence | briefly in English how the bottle looks (elegant perfume bottle...)
-(exactly 5 PERF_ITEM lines)
-
-6) 5 ready accessories and pieces of jewellery (finishing touches) for ${names.user} — with an English description of the item for drawing:
-ACC_ITEM: accessory name | description of the jewellery, scarf, watch or handbag in Russian in 1 sentence | briefly in English how the item looks (vintage silver locket, silk scarf...)
-(exactly 5 ACC_ITEM lines)
-
-7) Family and dynasty (1 line each for ${names.user} and ${names.char} — who their parents/relatives are and what the family atmosphere or history is) + a basic description of the room at home of ${names.user} in English for the artist:
-FAMILY_USER: who is in the family of ${names.user}, their relationships and a family detail
-FAMILY_CHAR: who is in the family and close circle of ${names.char}, the family history or a detail
-HOME_ROOM: description of the cosy room of ${names.user} («${cfg.home}») in English for generating an interior picture (cozy bedroom/studio interior, furniture, window, lighting, no people)
-
-8) 5 starting conversation topics (what ${names.user} could start talking about with the characters in the first scenes — 5 different emotional and plot hooks):
-TOPIC: a short topic title | a line or idea on behalf of ${names.user}, how to start this conversation
-(exactly 5 TOPIC lines)
-
-9) 3 original, distinctive season trends in this city and setting (1 — a fashionable wardrobe item or accessory, 2 — the season's food hit, pastry, dessert or drink from a local place, 3 — a collectible, souvenir or seasonal item) with a short English description of the look for drawing:
-TREND: Одежда|Еда|Коллекция | trend name | what it is and why the city is buzzing about it now (1–2 sentences) | briefly in English how the item, clothing, dessert or object looks for the artist (no people or hands)
-(exactly 3 TREND lines)${hasShop ? `
-
-10) Starting goods on the counter of the shop of ${names.user} («${cfg.job}») — 3 colourful curiosities/goods for sale to visitors (the plugin adds a +50% markup to the purchase price itself):
-COUNTER: rarity (common|rare|epic) | item name | description and an intriguing detail/story of the item in 1 sentence | purchase price as a number in ${cur}
-(exactly 3 COUNTER lines)` : ''}]`;
-}
-
-function applyWorldCreationResult(st, cfg, raw) {
-    const counts = { places: 0, npcs: 0, closet: 0, perfumes: 0, accessories: 0, counter: 0 };
-    const rawLines = answerLines(raw);
-    const WORLD_CMD_RE = /^(?:FLAVOR|APPEARANCE|MAP|NPC|REL|CLOSET|PERF_?ITEM|ACC_?ITEM|BOX|TREND|COUNTER|FAMILY_?USER|FAMILY_?CHAR|SOCIAL_?CIRCLE|HOME_?ROOM|TOPIC)(?:\b|[\s\[:：—–-])/i;
-    const lines = [];
-    for (const rl of rawLines) {
-        if (WORLD_CMD_RE.test(rl) || !lines.length) {
-            lines.push(rl);
-        } else if (/[:：—–-]\s*$/.test(lines[lines.length - 1])) {
-            lines[lines.length - 1] = `${lines[lines.length - 1]} ${rl}`;
-        } else {
-            lines[lines.length - 1] = `${lines[lines.length - 1]} // ${rl}`;
-        }
-    }
-    const len = ctx().chat?.length ?? 0;
-
-    for (const line of lines) {
-        let m = line.match(/^FLAVOR\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            st.time.flavor = cleanFlavor(m[1]);
-            continue;
-        }
-        m = line.match(/^APPEARANCE\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            st.wardrobe.appearance = m[1].trim().replace(/\]$/, '');
-            continue;
-        }
-        m = line.match(/^MAP\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const pl = addPlace(st, m[1], 'start');
-            if (pl) {
-                counts.places++;
-                if (counts.places === 1 && !st.map.current) st.map.current = pl.id;
-            }
-            continue;
-        }
-        m = line.match(/^NPC(?!STATE)\s*[:：]?\s*(?:\[([^\]]{1,60})\]|([^:：—–\n]{1,45}?))\s*(?:[:：]|\s+[—–-]\s+)\s*(.+)$/i);
-        if (m) {
-            const name = (m[1] || m[2] || '').trim();
-            const desc = (m[3] || '').trim().replace(/\]$/, '').replace(/\s*\/\/\s*/g, '\n').trim();
-            if (name && desc && !nnbFindSameHero(st, name)) {
-                st.npcs.push({ id: st.nextNpcId++, name, card: desc, status: '', locked: true, at: len });
-                counts.npcs++;
-            }
-            continue;
-        }
-        m = line.match(/^REL\s*[:：]?\s*\[?([^\]:：—–\n]+?)\s*(↔|<->|->|→)\s*([^\]:：—–\n]+?)\]?\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const a = m[1].trim();
-            const arrow = (m[2] === '->' || m[2] === '→') ? '→' : '↔';
-            const b = m[3].trim();
-            const rest = m[4].trim().replace(/\]$/, '');
-            const parts = rest.split('|').map(x => x.trim());
-            const type = parts.length > 1 ? parts[0] : 'знакомые';
-            const desc = parts.length > 1 ? parts.slice(1).join(' | ') : rest;
-            if (!findRel(st, a, b)) {
-                st.relationships.push({ id: st.nextRelId++, a, b, arrow, type, desc, locked: false, at: len });
-            }
-            continue;
-        }
-        m = line.match(/^CLOSET\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 2) {
-                const cat = parts.length >= 3 ? parts[0] : 'Повседневный';
-                const title = (parts.length >= 3 ? parts[1] : parts[0]).replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts.length >= 3 ? parts[2] : parts[1]).replace(/\]$/, '');
-                const en = parts.length >= 4 ? parts.slice(3).join(' | ').replace(/\]$/, '') : '';
-                if (addLookToCloset(st, { category: cat, title, desc, en })) counts.closet++;
-            }
-            continue;
-        }
-        m = line.match(/^PERF_ITEM\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 1) {
-                const title = parts[0].replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts[1] || '').replace(/\]$/, '');
-                const en = (parts[2] || `elegant glass perfume bottle, ${title}`).replace(/\]$/, '');
-                if (title && !st.wardrobe.box.some(x => x.title.toLowerCase() === title.toLowerCase())) {
-                    st.wardrobe.box.push({ id: st.wardrobe.nextItemId++, kind: 'perfume', title, desc, en, origin: 'стартовая коллекция духов', onCounter: false, at: len });
-                    counts.perfumes++;
-                }
-            }
-            continue;
-        }
-        m = line.match(/^ACC_ITEM\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 1) {
-                const title = parts[0].replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts[1] || '').replace(/\]$/, '');
-                const en = (parts[2] || `stylish fashion accessory, ${title}`).replace(/\]$/, '');
-                if (title && !st.wardrobe.box.some(x => x.title.toLowerCase() === title.toLowerCase())) {
-                    st.wardrobe.box.push({ id: st.wardrobe.nextItemId++, kind: 'accessory', title, desc, en, origin: 'стартовая шкатулка аксессуаров', onCounter: false, at: len });
-                    counts.accessories++;
-                }
-            }
-            continue;
-        }
-        m = line.match(/^BOX\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 2) {
-                const kind = accentKind(parts[0]);
-                const title = (parts.length >= 3 ? parts[1] : parts[0]).replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts.length >= 3 ? parts[2] : parts[1]).replace(/\]$/, '');
-                const en = parts.length >= 4 ? parts[3].replace(/\]$/, '') : '';
-                if (title && !st.wardrobe.box.some(x => x.title.toLowerCase() === title.toLowerCase())) {
-                    st.wardrobe.box.push({ id: st.wardrobe.nextItemId++, kind, title, desc, en, origin: 'стартовый набор', onCounter: false, at: len });
-                    if (kind === 'perfume') counts.perfumes++; else counts.accessories++;
-                }
-            }
-            continue;
-        }
-        m = line.match(/^FAMILY_USER\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            st.dynasty = st.dynasty || {};
-            st.dynasty.userFamily = m[1].trim().replace(/\]$/, '');
-            continue;
-        }
-        m = line.match(/^FAMILY_CHAR\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            st.dynasty = st.dynasty || {};
-            st.dynasty.charFamily = m[1].trim().replace(/\]$/, '');
-            continue;
-        }
-        m = line.match(/^HOME_ROOM\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            st.home = st.home || { roomName: cfg.home || 'Моя комната', placed: [] };
-            st.home.baseEn = m[1].trim().replace(/\]$/, '');
-            st.home.roomName = cfg.home || 'Моя комната';
-            continue;
-        }
-        m = line.match(/^TOPIC\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            const title = (parts[0] || '').replace(/^[«"]|[»"]$/g, '');
-            const promptText = (parts.slice(1).join(' | ') || title).replace(/\]$/, '').trim();
-            if (title) {
-                if (!Array.isArray(st.topics)) st.topics = [];
-                if (!st.nextTopicId) st.nextTopicId = 1;
-                st.topics.push({ id: st.nextTopicId++, title, prompt: promptText, at: len });
-            }
-            continue;
-        }
-        m = line.match(/^TREND\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 2) {
-                const category = parts[0] || 'Тренд';
-                const title = (parts[1] || '').replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts[2] || '').replace(/\]$/, '');
-                const en = (parts[3] || `${title}, ${category}`).replace(/\]$/, '');
-                if (title) {
-                    if (!Array.isArray(st.trends)) st.trends = [];
-                    if (!st.nextTrendId) st.nextTrendId = 1;
-                    st.trends.push({ id: st.nextTrendId++, category, title, desc, en, at: len });
-                }
-            }
-            continue;
-        }
-        m = line.match(/^COUNTER\s*[:：—–-]\s*(.+)$/i);
-        if (m) {
-            const parts = m[1].split('|').map(x => x.trim());
-            if (parts.length >= 2) {
-                const rarRaw = parts[0].toLowerCase();
-                const rarity = ['common', 'rare', 'epic', 'legendary'].includes(rarRaw) ? rarRaw : 'rare';
-                const title = (parts.length >= 3 ? parts[1] : parts[0]).replace(/^[«"]|[»"]$/g, '');
-                const desc = (parts.length >= 3 ? parts[2] : parts[1]).replace(/\]$/, '');
-                const buyCost = parts.length >= 4 ? parsePriceNumber(parts[3]) : 0;
-                if (title && !st.wardrobe.box.some(x => x.title.toLowerCase() === title.toLowerCase())) {
-                    const item = {
-                        id: st.wardrobe.nextItemId++,
-                        kind: findKind(title),
-                        title,
-                        desc,
-                        rarity,
-                        origin: 'стартовая витрина лавки',
-                        buyPrice: buyCost,
-                        onCounter: true,
-                        at: len,
-                    };
-                    ensureCounterPrice(item, st);
-                    st.wardrobe.box.push(item);
-                    counts.counter++;
-                }
-            }
-            continue;
-        }
-    }
-
-    // Надеваем первый повседневный наряд + первые духи и первый аксессуар как готовые штрихи (только если на героине ещё ничего не надето!)
-    if (st.wardrobe.closet.length && !st.wardrobe.active) {
-        const firstLook = st.wardrobe.closet.find(c => c.category === 'Повседневный') || st.wardrobe.closet[0];
-        const firstPerfume = personalBoxItems(st).find(x => x.kind === 'perfume');
-        const firstAcc = personalBoxItems(st).find(x => x.kind !== 'perfume');
-        const selectedAccents = [firstPerfume, firstAcc].filter(Boolean).map(x => ({
-            id: x.id,
-            kind: x.kind,
-            title: x.title,
-            desc: x.desc || '',
-            origin: x.origin || '',
-            image: x.image || '',
-            crop: x.crop || null,
-            fromBox: true,
-        }));
-        st.wardrobe.active = {
-            occasion: firstLook.category || 'Стартовый образ',
-            look: { ...firstLook },
-            options: [firstLook],
-            accents: [],
-            selectedAccents,
-            accent: selectedAccents[0] || null,
-            status: 'worn',
-            wornPlace: nnbCurrentLocationText(st),
-            at: len,
-            date: st.time.date || '',
-        };
-    }
-
-    return counts;
-}
-
-// ===================== 🏠 Мой дом (Комната с расстановкой предметов за 0 токенов и картинкой по референсам) =====================
-const HOME_SPOTS = [
-    'на прикроватном столике',
-    'на книжной полке',
-    'на рабочем столе',
-    'на подоконнике у окна',
-    'на стене (как декор)',
-    'на комоде у зеркала',
-    'на журнальном столике',
-];
-
-// Вырезаем точную картинку предмета из общего листа в отдельный dataURL через canvas, чтобы передать генератору как референс!
-async function cropItemToDataUrl(item) {
-    if (!item?.image) return '';
-    try {
-        const srcDataUrl = await fileToDataUrl(item.image);
-        const imgSrc = srcDataUrl || item.image;
-        return await new Promise(resolve => {
-            const img = new Image();
-            img.crossOrigin = 'anonymous';
-            img.onload = () => {
-                try {
-                    const W = img.naturalWidth || 512;
-                    const H = img.naturalHeight || 512;
-                    const c = item.crop || { x: 0, y: 0, w: 1, h: 1 };
-                    const sx = Math.max(0, Math.round(c.x * W));
-                    const sy = Math.max(0, Math.round(c.y * H));
-                    const sw = Math.max(16, Math.min(W - sx, Math.round(c.w * W)));
-                    const sh = Math.max(16, Math.min(H - sy, Math.round(c.h * H)));
-                    const cv = document.createElement('canvas');
-                    cv.width = 384;
-                    cv.height = 384;
-                    const g = cv.getContext('2d');
-                    g.fillStyle = '#f4f1ee';
-                    g.fillRect(0, 0, 384, 384);
-                    const scale = Math.min(360 / sw, 360 / sh);
-                    const dw = Math.round(sw * scale);
-                    const dh = Math.round(sh * scale);
-                    g.drawImage(img, sx, sy, sw, sh, Math.round((384 - dw) / 2), Math.round((384 - dh) / 2), dw, dh);
-                    resolve(cv.toDataURL('image/png'));
-                } catch (e) {
-                    resolve(srcDataUrl || '');
-                }
-            };
-            img.onerror = () => resolve(srcDataUrl || '');
-            img.src = imgSrc;
-        });
-    } catch (e) {
-        return '';
-    }
-}
-
-async function drawHomeRoom(st, forceBaseReset = false) {
-    if (!canDrawScene()) {
-        toastr.warning('Выбери источник картинок в настройках «🎨 Картинки»', '🏠 Мой дом');
-        return '';
-    }
-    if (!st.home) st.home = { roomName: st.worldProfile?.home || 'Моя комната', styleDesc: '', baseEn: '', image: '', placed: [] };
-    const home = st.home;
-    const sName = st.time?.date ? season(st.time.date).name : 'осень';
-    const baseRoomEn = home.baseEn || `cozy detailed room interior (${home.roomName || st.worldProfile?.home || 'apartment bedroom and living area'}), warm inviting lighting, window with ${sName} view outside, bed, desk, shelves, nightstand`;
-
-    const placedItems = (home.placed || []).map(p => {
-        const it = (st.wardrobe?.box || []).find(x => x.id === p.itemId);
-        return it ? { item: it, spot: p.spot } : null;
-    }).filter(Boolean);
-
-    const spotEnMap = {
-        'на прикроватном столике': 'on the nightstand next to the bed',
-        'на книжной полке': 'on the wooden bookshelf',
-        'на рабочем столе': 'on the writing desk',
-        'на подоконнике у окна': 'on the windowsill by the window',
-        'на стене (как декор)': 'mounted/displayed on the wall',
-        'на комоде у зеркала': 'on the dresser near the mirror',
-        'на журнальном столике': 'on the coffee table',
-    };
-
-    const placedPromptParts = placedItems.map((p, idx) => {
-        const itemEn = p.item.en || p.item.desc || p.item.title;
-        const whereEn = spotEnMap[p.spot] || p.spot;
-        return `${idx + 1}) ${itemEn} (${p.item.title}) placed ${whereEn}`;
-    });
-
-    const isNai = settings().imageSource === 'novelai';
-    let resolvedBaseRoomEn = baseRoomEn;
-    let resolvedPlacedParts = placedPromptParts;
-
-    // Если выбран NovelAI, а стиль комнаты или названия предметов написаны по-русски — автоматически переводим их в точные английские теги интерьера Danbooru!
-    if (isNai && (/[а-яА-ЯёЁ]/.test(resolvedBaseRoomEn) || placedItems.some(p => /[а-яА-ЯёЁ]/.test(p.item.en || p.item.desc || p.item.title)))) {
-        try {
-            const itemsListRu = placedItems.map((p, idx) => `${idx + 1}) "${p.item.title}" (${p.item.en || p.item.desc || p.item.title}) — location: ${spotEnMap[p.spot] || p.spot}`).join('\n');
-            const trPrompt = `[OOC: Translate this room interior description and placed items into concise English Danbooru/NovelAI tags for an anime background illustration (scenery, indoors, no humans).
-Room description: ${resolvedBaseRoomEn}
-${itemsListRu ? `Placed items in the room:\n${itemsListRu}` : ''}
-Reply strictly with one single line of English comma-separated tags describing the room architecture, lighting, furniture, and each placed item in its location. Do NOT include any people or characters.]`;
-            const rawTr = await quietGenerateImagePrompt(trPrompt);
-            const cleanedTr = String(rawTr || '').replace(/^(?:ROOM|PROMPT|SCENE)\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
-            if (cleanedTr && /[a-zA-Z]{4,}/.test(cleanedTr)) {
-                resolvedBaseRoomEn = cleanedTr;
-                resolvedPlacedParts = [];
-            }
-        } catch (e) {
-            console.warn('[npc_notebook] room translation for NovelAI failed:', e);
-        }
-    }
-
-    // Собираем картинки-референсы только для генераторов, поддерживающих редактирование интерьеров (НЕ для NovelAI Character Reference, который предназначен только для лиц людей!)
-    const refImages = [];
-    const refNotes = [];
-    if (!isNai) {
-        if (home.image && !forceBaseReset) {
-            const roomDataUrl = await fileToDataUrl(home.image);
-            if (roomDataUrl) {
-                refImages.push(roomDataUrl);
-                refNotes.push('Image #1 is the existing room interior: keep the exact same room architecture, furniture layout, camera angle, walls, window, and lighting.');
-            }
-        }
-        for (const p of placedItems) {
-            if (refImages.length >= 5) break;
-            if (p.item.image) {
-                const croppedUrl = await cropItemToDataUrl(p.item);
-                if (croppedUrl) {
-                    refImages.push(croppedUrl);
-                    const whereEn = spotEnMap[p.spot] || p.spot;
-                    refNotes.push(`Image #${refImages.length} is the exact visual reference for the item "${p.item.en || p.item.title}" — draw this exact item (matching its design, colors, and shape from the reference image) ${whereEn}.`);
-                }
-            }
-        }
-    }
-
-    const refs = isNai
-        ? { extraNeg: '1girl, 1boy, person, character, human, multiple girls, multiple boys, face, hands, text, watermark' }
-        : (refImages.length ? {
-            images: refImages,
-            note: refNotes.join(' ') + ' Keep the room cohesive and natural.',
-        } : null);
-
-    const fullPrompt = cleanForCommand(
-        (isNai ? 'no humans, scenery, indoors, detailed room interior, ' : `${ITEM_STYLE}, detailed cozy room interior illustration: `) +
-        `${resolvedBaseRoomEn}. ` +
-        (resolvedPlacedParts.length ? `Visible personal items arranged in the room: ${resolvedPlacedParts.join('; ')}. ` : '') +
-        `No people, no characters, no text, no captions.`
-    );
-
-    const prevImg = home.image;
-    const url = await drawPicture(fullPrompt, refs, 'landscape');
-    if (url) {
-        if (!Array.isArray(home.images)) home.images = [];
-        if (prevImg && !home.images.includes(prevImg)) home.images.push(prevImg);
-        if (!home.images.includes(url)) home.images.push(url);
-        home.image = url;
-        await ctx().saveMetadata();
-    }
-    return url;
-}
-
-async function openHomeModal() {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', '🏠 Мой дом');
-    if (!st.home || typeof st.home !== 'object') {
-        st.home = { roomName: st.worldProfile?.home || 'Уютная комната', styleDesc: '', baseEn: '', image: '', images: [], placed: [] };
-    }
-    if (!Array.isArray(st.home.placed)) st.home.placed = [];
-    if (!Array.isArray(st.home.images)) st.home.images = st.home.image ? [st.home.image] : [];
-    (st.wardrobe?.box || []).forEach(item => {
-        if (item && (typeof item.id !== 'number' || Number.isNaN(item.id))) {
-            item.id = st.wardrobe.nextItemId++;
-        }
-    });
-
-    const batchChecked = new Set();
-    const batchSpotMap = new Map();
-
-    const flushCheckedIntoPlaced = () => {
-        let added = 0;
-        batchChecked.forEach(itemId => {
-            const spot = batchSpotMap.get(itemId) || HOME_SPOTS[0];
-            const existing = st.home.placed.find(p => p.itemId === itemId);
-            if (existing) {
-                existing.spot = spot;
-            } else {
-                st.home.placed.push({ itemId, spot });
-                added++;
-            }
-        });
-        batchChecked.clear();
-        return added;
-    };
-
-    const el = $('<div class="nnb-pop nnb-pop-visual"></div>');
-    const renderRoomUI = () => {
-        el.empty();
-        const home = st.home;
-        el.append($('<h3></h3>').text(`🏠 ${home.roomName || st.worldProfile?.home || 'Мой дом: Комната'}`));
-        el.append('<div class="nnb-pop-sub">Отметь галочками вещи из шкатулки (или нажми «➕ Поставить» на нужной вещи), выбери для каждой место и обнови картинку комнаты! Все сгенерированные варианты комнаты сохраняются — между ними можно свободно переключаться.</div>');
-
-        if (home.image) {
-            const imgWrap = $('<div style="text-align:center; margin:8px 0;"></div>');
-            const img = $('<img alt="Комната" style="max-width:100%; max-height:360px; border-radius:12px; border:2px solid var(--SmartThemeQuoteColor, #8b78c4); box-shadow:0 4px 16px rgba(0,0,0,0.3); cursor:pointer;">')
-                .attr('src', home.image)
-                .attr('title', 'Нажми, чтобы открыть во весь экран')
-                .on('click', () => nnbOpenImageFull(home.image));
-            imgWrap.append(img);
-
-            const homeImgs = Array.isArray(home.images) && home.images.length ? home.images : [home.image];
-            let curHomeIdx = homeImgs.indexOf(home.image);
-            if (curHomeIdx < 0) curHomeIdx = homeImgs.length - 1;
-            const isLastHome = curHomeIdx >= homeImgs.length - 1;
-            const verRow = $('<div style="display:flex; justify-content:center; gap:6px; flex-wrap:wrap; margin-top:6px; align-items:center;"></div>');
-            const prevHomeBtn = $(`<div class="menu_button" style="padding:3px 9px; font-size:0.82em; margin:0; ${curHomeIdx <= 0 ? 'opacity:0.35; pointer-events:none;' : ''}" title="Предыдущий вариант комнаты (◀)"><i class="fa-solid fa-chevron-left"></i></div>`).on('click', async () => {
-                if (curHomeIdx <= 0) return;
-                home.image = homeImgs[curHomeIdx - 1];
-                await commit();
-                renderRoomUI();
-            });
-            verRow.append(prevHomeBtn);
-            homeImgs.forEach((imgUrl, vIdx) => {
-                const isCur = imgUrl === home.image;
-                const vBtn = $(`<div class="menu_button ${isCur ? 'nnb-btn-primary' : ''}" style="padding:3px 9px; font-size:0.8em; margin:0;">Вариант ${vIdx + 1}</div>`).on('click', async () => {
-                    home.image = imgUrl;
-                    await commit();
-                    renderRoomUI();
-                });
-                verRow.append(vBtn);
-            });
-            const nextHomeBtn = $(`<div class="menu_button ${isLastHome ? 'nnb-btn-primary' : ''}" style="padding:3px 10px; font-size:0.82em; margin:0;" title="${isLastHome ? 'Сделать ещё одну генерацию комнаты по тому же промпту (▶)' : 'Следующий вариант комнаты (▶)'}"><i class="fa-solid fa-chevron-right"></i>${isLastHome ? ' + Ещё' : ''}</div>`).on('click', async () => {
-                if (!isLastHome) {
-                    home.image = homeImgs[curHomeIdx + 1];
-                    await commit();
-                    renderRoomUI();
-                } else {
-                    if (batchChecked.size > 0) {
-                        flushCheckedIntoPlaced();
-                        await commit();
-                    }
-                    await withBusy('🎨 Рисую ещё один вариант комнаты по тому же промпту…', async s2 => {
-                        await drawHomeRoom(s2, false);
-                    });
-                    renderRoomUI();
-                }
-            });
-            verRow.append(nextHomeBtn);
-            imgWrap.append(verRow);
-            el.append(imgWrap);
-        } else {
-            el.append('<div class="nnb-empty" style="text-align:center; padding:12px; border:1px dashed var(--SmartThemeBorderColor); border-radius:10px; margin:6px 0;">Картинка комнаты ещё не создана. Можешь сразу отметить предметы ниже и нажать «Расставить и нарисовать комнату»!</div>');
-        }
-
-        const drawBtns = $('<div class="nnb-pop-row" style="gap:8px; flex-wrap:wrap; margin-bottom:10px;"></div>');
-        const updatePicBtn = $(`<div class="menu_button nnb-btn-primary"><i class="fa-solid fa-wand-magic-sparkles"></i> ${home.image ? 'Обновить картинку комнаты (по референсам)' : 'Нарисовать комнату'}</div>`).on('click', async () => {
-            if (batchChecked.size > 0) {
-                flushCheckedIntoPlaced();
-                await commit();
-            }
-            const toastWait = toastr.info('Рисую интерьер комнаты с твоими предметами (предыдущая картинка тоже сохранится)…', '🏠 Мой дом', { timeOut: 60000 });
-            try {
-                await withBusy('🎨 Рисую комнату с твоими предметами…', async s2 => {
-                    const ok = await drawHomeRoom(s2, false);
-                    if (ok) toastr.success('Интерьер комнаты обновлён!', '🏠 Мой дом');
-                });
-            } catch (e) {
-                if (!nnbIsStopError(e)) {
-                    console.error('[npc_notebook] home image', e);
-                    toastr.error(`Не удалось обновить картинку комнаты: ${escapeHtml(e?.message || e)}`, '🏠 Мой дом', { escapeHtml: false });
-                }
-            } finally {
-                try { toastr.clear(toastWait); } catch (e) { /* ignore */ }
-            }
-            renderRoomUI();
-        });
-        const redrawNewBaseBtn = $('<div class="menu_button" title="Перерисовать базовый вид комнаты с нуля (предыдущий вариант тоже сохранится!)"><i class="fa-solid fa-rotate"></i> Новый ракурс с нуля</div>').on('click', async () => {
-            if (batchChecked.size > 0) {
-                flushCheckedIntoPlaced();
-                await commit();
-            }
-            await withBusy('🎨 Рисую новый вид комнаты…', async s2 => {
-                const ok = await drawHomeRoom(s2, true);
-                if (ok) toastr.success('Новый интерьер комнаты готов (оба варианта сохранены)!', '🏠 Мой дом');
-            });
-            renderRoomUI();
-        });
-        const editStyleBtn = $('<div class="menu_button" title="Описать стиль комнаты для художника"><i class="fa-solid fa-pen"></i> Стиль интерьера</div>').on('click', async () => {
-            const val = await askText('Опиши стиль комнаты (например «уютная мансарда с тёплым светом гирлянд, деревянными полками и большим окном»)', home.baseEn || home.roomName || '');
-            if (val === null) return;
-            home.baseEn = val.trim();
-            await commit();
-            renderRoomUI();
-        });
-        drawBtns.append(updatePicBtn, editStyleBtn);
-        if (home.image) drawBtns.append(redrawNewBaseBtn);
-        el.append(drawBtns);
-
-        // Уже расставленные в комнате предметы
-        const placedSec = $('<div class="nnb-note" style="padding:10px 12px; margin-bottom:10px;"></div>');
-        placedSec.append($('<div style="font-weight:700; margin-bottom:6px;"></div>').text(`Сейчас стоит в комнате (${home.placed.length})`));
-        if (!home.placed.length) {
-            placedSec.append('<div class="nnb-npc-status">Пока ничего не выставлено. Отметь галочками вещи из шкатулки ниже или нажми «➕ Поставить»!</div>');
-        } else {
-            const pGrid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px;"></div>');
-            home.placed.forEach((p, idx) => {
-                const it = (st.wardrobe?.box || []).find(x => x.id === p.itemId);
-                if (!it) return;
-                const card = $('<div class="nnb-note" style="display:flex; gap:8px; align-items:center; margin:0; border-color:var(--SmartThemeQuoteColor, #8b78c4);"></div>');
-                if (it.image) card.append(findThumb(it, '50px').css('flex-shrink', '0'));
-                const info = $('<div style="flex:1; min-width:0;"></div>');
-                info.append($('<div style="font-weight:600; font-size:0.9em;"></div>').text(it.title));
-                info.append($('<div class="nnb-npc-status" style="font-size:0.78em;"></div>').text(p.spot));
-                const removeBtn = $('<i class="fa-solid fa-xmark" style="cursor:pointer; padding:4px; opacity:0.75;" title="Убрать обратно в шкатулку"></i>').on('click', async () => {
-                    home.placed.splice(idx, 1);
-                    await commit();
-                    renderRoomUI();
-                });
-                card.append(info, removeBtn);
-                pGrid.append(card);
-            });
-            placedSec.append(pGrid);
-        }
-        el.append(placedSec);
-
-        // Мультивыбор предметов из шкатулки для пакетной расстановки
-        const placedIds = new Set(home.placed.map(p => p.itemId));
-        const available = personalBoxItems(st).filter(x => !placedIds.has(x.id));
-        const availSec = $('<div class="nnb-note" style="padding:10px 12px;"></div>');
-        availSec.append($('<div style="font-weight:700; margin-bottom:6px;"></div>').text(`Вещи в шкатулке, которые можно поставить в комнату (${available.length})`));
-
-        if (!available.length) {
-            availSec.append('<div class="nnb-npc-status">Все вещи из шкатулки уже расставлены или шкатулка пока пуста.</div>');
-        } else {
-            const batchBar = $('<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; align-items:center;"></div>');
-            const selectAllAvailBtn = $('<div class="menu_button" style="margin:0; padding:6px 10px;"><i class="fa-solid fa-check-double"></i> Выбрать все</div>');
-            const placeOnlyBtn = $('<div class="menu_button" style="margin:0; padding:6px 12px;"></div>');
-            const placeAndDrawBtn = $('<div class="menu_button nnb-btn-primary" style="margin:0; padding:6px 12px;"></div>');
-            const updateBatchBtns = () => {
-                const cnt = batchChecked.size;
-                placeOnlyBtn.html(`<i class="fa-solid fa-couch"></i> Расставить выбранные (${cnt}) без перерисовки`);
-                placeAndDrawBtn.html(`<i class="fa-solid fa-wand-magic-sparkles"></i> Расставить выбранные (${cnt}) и нарисовать комнату`);
-                selectAllAvailBtn.html(cnt === available.length
-                    ? '<i class="fa-solid fa-square-minus"></i> Снять отметки'
-                    : `<i class="fa-solid fa-check-double"></i> Выбрать все (${available.length})`);
-            };
-
-            selectAllAvailBtn.on('click', () => {
-                if (batchChecked.size === available.length) {
-                    batchChecked.clear();
-                } else {
-                    available.forEach(it => batchChecked.add(it.id));
-                }
-                renderRoomUI();
-            });
-
-            const applyBatchToRoom = async (andDraw) => {
-                if (!batchChecked.size) {
-                    toastr.info('Сначала отметь галочками хотя бы один предмет ниже (или нажми «➕ Поставить» прямо на карточке предмета)!', '🏠 Мой дом');
-                    return;
-                }
-                const addedCount = flushCheckedIntoPlaced();
-                await commit();
-                renderRoomUI();
-                if (andDraw) {
-                    await withBusy('🎨 Рисую комнату со всеми расставленными предметами…', async s2 => {
-                        await drawHomeRoom(s2, false);
-                    });
-                    toastr.success(`Размещено предметов: ${addedCount}, картинка комнаты обновлена!`, '🏠 Мой дом');
-                    renderRoomUI();
-                } else {
-                    toastr.success(`Размещено в комнате: ${addedCount} предм. (0 токенов)! Теперь они отображаются в блоке «Сейчас стоит в комнате» выше.`, '🏠 Мой дом');
-                }
-            };
-
-            placeOnlyBtn.on('click', () => applyBatchToRoom(false));
-            placeAndDrawBtn.on('click', () => applyBatchToRoom(true));
-            batchBar.append(placeAndDrawBtn, placeOnlyBtn, selectAllAvailBtn);
-            availSec.append(batchBar);
-
-            const aGrid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:8px; max-height:340px; overflow-y:auto;"></div>');
-            available.forEach((it, idx) => {
-                if (!batchSpotMap.has(it.id)) batchSpotMap.set(it.id, HOME_SPOTS[idx % HOME_SPOTS.length]);
-                const card = $('<div class="nnb-note" style="display:flex; flex-direction:column; gap:6px; margin:0; padding:8px; cursor:pointer;"></div>');
-                const cb = $('<input type="checkbox" style="width:18px !important; height:18px !important; margin:0 !important; cursor:pointer; accent-color:var(--SmartThemeQuoteColor, #8b78c4); display:inline-block !important; opacity:1 !important; appearance:auto !important; -webkit-appearance:checkbox !important;">');
-
-                const syncCardStyle = () => {
-                    const checked = batchChecked.has(it.id);
-                    card.css({
-                        'border-color': checked ? 'var(--SmartThemeQuoteColor, #8b78c4)' : 'var(--SmartThemeBorderColor)',
-                        'background': checked ? 'color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 14%, transparent)' : '',
-                    });
-                    cb.prop('checked', checked);
-                };
-
-                const topRow = $('<div style="display:flex; gap:8px; align-items:center;"></div>');
-                cb.on('click', e => e.stopPropagation());
-                cb.on('change', function () {
-                    if ($(this).prop('checked')) batchChecked.add(it.id);
-                    else batchChecked.delete(it.id);
-                    syncCardStyle();
-                    updateBatchBtns();
-                });
-                topRow.append(cb);
-                if (it.image) topRow.append(findThumb(it, '46px').css('flex-shrink', '0'));
-                const info = $('<div style="flex:1; min-width:0;"></div>');
-                info.append($('<div style="font-weight:600; font-size:0.9em;"></div>').text(it.title));
-                if (it.desc) info.append($('<div class="nnb-npc-status" style="font-size:0.76em;"></div>').text(it.desc));
-                topRow.append(info);
-
-                const spotRow = $('<div style="display:flex; gap:6px; align-items:center;"></div>');
-                const spotSel = $('<select class="text_pole" style="flex:1; margin:0; font-size:0.82em; padding:3px 6px;"></select>');
-                HOME_SPOTS.forEach(sp => spotSel.append($('<option></option>').val(sp).text(`Куда: ${sp}`)));
-                spotSel.val(batchSpotMap.get(it.id));
-                spotSel.on('click', e => e.stopPropagation());
-                spotSel.on('change', function () {
-                    batchSpotMap.set(it.id, String($(this).val() || HOME_SPOTS[0]));
-                    batchChecked.add(it.id);
-                    syncCardStyle();
-                    updateBatchBtns();
-                });
-
-                const placeSingleBtn = $('<div class="menu_button" style="margin:0; padding:3px 8px; font-size:0.8em; white-space:nowrap;" title="Сразу поставить этот предмет на выбранное место в комнате"><i class="fa-solid fa-plus"></i> Поставить</div>').on('click', async e => {
-                    e.stopPropagation();
-                    const spot = batchSpotMap.get(it.id) || HOME_SPOTS[0];
-                    if (!home.placed.some(p => p.itemId === it.id)) {
-                        home.placed.push({ itemId: it.id, spot });
-                    }
-                    batchChecked.delete(it.id);
-                    await commit();
-                    toastr.success(`«${escapeHtml(it.title)}» поставлено ${escapeHtml(spot)}!`, '🏠 Мой дом', { escapeHtml: false });
-                    renderRoomUI();
-                });
-
-                spotRow.append(spotSel, placeSingleBtn);
-
-                card.on('click', () => {
-                    if (batchChecked.has(it.id)) batchChecked.delete(it.id);
-                    else batchChecked.add(it.id);
-                    syncCardStyle();
-                    updateBatchBtns();
-                });
-
-                card.append(topRow, spotRow);
-                syncCardStyle();
-                aGrid.append(card);
-            });
-            updateBatchBtns();
-            availSec.append(aGrid);
-        }
-        el.append(availSec);
-    };
-
-    renderRoomUI();
-    await openPopup(el, true);
-}
 
 // ===================== 💬 Заготовленные темы для разговора =====================
 function nnbRememberPastTopic(st, text) {
@@ -19221,7 +16709,7 @@ async function generateTopicsNow() {
 
         const mc = ensureMainCharCard(s2);
         const allKnownChars = [
-            mc ? `— ${mc.name} (main character): ${mc.card || ''}${mc.status ? ` | Now: ${mc.status}` : ''}${mc.petPeeves ? ` | Everyday pet peeve: ${mc.petPeeves}` : ''}${mc.jealousyTriggers ? ` | Jealousy triggers: ${mc.jealousyTriggers}` : ''}${mc.fear ? ` | Hidden fear: ${mc.fear}` : ''}${mc.dream ? ` | Dream: ${mc.dream}` : ''}` : '',
+            mc ? `— ${mc.name} (main character): ${mc.card || ''}${mc.status ? ` | Now: ${mc.status}` : ''}${mc.fear ? ` | Hidden fear: ${mc.fear}` : ''}${mc.dream ? ` | Dream: ${mc.dream}` : ''}` : '',
             ...(s2.npcs || []).slice(0, 12).map(n => `— ${n.name}: ${n.card || ''}${n.status ? ` | Now: ${n.status}` : ''}${n.fear ? ` | Fear: ${n.fear}` : ''}${n.dream ? ` | Dream: ${n.dream}` : ''}`),
         ].filter(Boolean).join('\n');
         const companionHint = (s2.map?.currentCompanion && s2.map.currentCompanion !== 'solo')
@@ -19541,10 +17029,9 @@ async function openTrendsModal() {
                         image: tr.image || '',
                         crop: tr.crop || null,
                         imageLayout: tr.imageLayout || null,
-                        onCounter: false,
                         at: ctx().chat?.length ?? 0,
                     });
-                    toastr.success(`Трендовая вещь «${escapeHtml(tr.title)}» добавлена в твою 🎁 Шкатулку и готовые штрихи!`, '🔥 Тренд', { escapeHtml: false });
+                    toastr.success(`Трендовая вещь «${escapeHtml(tr.title)}» добавлена в твою 🎁 Шкатулку!`, '🔥 Тренд', { escapeHtml: false });
                 }
                 await commit();
             });
@@ -20104,32 +17591,7 @@ async function openNpcDiaryPopup(n, initialFilterDate = '') {
     await openPopup(el, true);
 }
 
-// ===================== 🪪 Готовая карточка персонажа и гардероб со штрихами =====================
-async function generateDynastyFromChat() {
-    const st = store();
-    if (!st) return;
-    const names = storyNames();
-    await withBusy('Семейный архив: определяем семью и близкий круг по чату…', async s2 => {
-        const prompt = `[OOC: Roleplay paused. Analyse the current chat and the character descriptions (${names.user} and ${names.char}) and formulate their family history (dynasty, parents/relatives, family traditions or conflicts) and close social circle (neighbours, colleagues, friends or ill-wishers). If some details have not come up in the chat yet, invent them organically in the spirit of the setting and the characters.
-Reply with exactly 3 lines in Russian, no explanations:
-FAMILY_USER: who is in the family of ${names.user}, what their relationships and family history are (1–2 sentences)
-FAMILY_CHAR: who is in the family of ${names.char}, what their relationships and family history are (1–2 sentences)
-SOCIAL_CIRCLE: 2–3 people from the social circle (colleagues, neighbours, acquaintances) and their role]`;
-        const raw = await quietGenerate(prompt);
-        s2.dynasty = s2.dynasty || {};
-        for (const line of answerLines(raw)) {
-            let m = line.match(/^FAMILY_USER\s*[:：—–-]\s*(.+)$/i);
-            if (m) { s2.dynasty.userFamily = m[1].trim().replace(/\]$/, ''); continue; }
-            m = line.match(/^FAMILY_CHAR\s*[:：—–-]\s*(.+)$/i);
-            if (m) { s2.dynasty.charFamily = m[1].trim().replace(/\]$/, ''); continue; }
-            m = line.match(/^SOCIAL_CIRCLE\s*[:：—–-]\s*(.+)$/i);
-            if (m) { s2.dynasty.socialCircle = m[1].trim().replace(/\]$/, ''); }
-        }
-        await commit();
-    });
-    toastr.success('Семья, династия и социальный круг сформированы по текущему чату!', 'Семья и круг общения');
-}
-
+// ===================== 🪪 Готовая карточка персонажа и гардероб =====================
 function buildCharacterAndWardrobeView(st, opts = {}) {
     const wp = st.worldProfile || {};
     const names = storyNames();
@@ -20159,11 +17621,6 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
     titleBlock.append(avatarHolder, nameAndPlace);
 
     const headBtns = $('<div style="display:flex; gap:6px; flex-wrap:wrap;"></div>');
-    headBtns.append($('<div class="menu_button nnb-btn-primary" style="padding:4px 10px; font-size:0.85em;" title="Открыть комнату дома и расставить предметы (0 токенов)"><i class="fa-solid fa-house-chimney"></i> Мой дом</div>').on('click', () => {
-        if (opts.closeModal) opts.closeModal();
-        closeBook();
-        openHomeModal();
-    }));
     headBtns.append($(`<div class="menu_button" style="padding:4px 10px; font-size:0.85em;" title="Заготовленные темы для разговора"><i class="fa-solid fa-comments"></i> Темы (${(st.topics || []).length})</div>`).on('click', () => {
         if (opts.closeModal) opts.closeModal();
         closeBook();
@@ -20173,11 +17630,6 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
         if (opts.closeModal) opts.closeModal();
         closeBook();
         openTrendsModal();
-    }));
-    headBtns.append($('<div class="menu_button" style="padding:4px 10px; font-size:0.85em;" title="Изменить параметры мира или пересоздать"><i class="fa-solid fa-sliders"></i> Параметры мира</div>').on('click', () => {
-        if (opts.closeModal) opts.closeModal();
-        closeBook();
-        openWorldCreator(true);
     }));
     topBar.append(titleBlock, headBtns);
     cardBox.append(topBar);
@@ -20212,39 +17664,6 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
         cardBox.append(hobWrap);
     }
 
-    // Сворачиваемый блок: Семья, династия и близкий круг (можно сгенерировать и в текущей ролевой!)
-    const dynDet = $('<details class="nnb-section" style="margin-top:8px; padding-top:4px; border-top:1px solid var(--SmartThemeBorderColor);"><summary style="font-size:0.9em;">Семья, династия и социальный круг (нажми, чтобы раскрыть)</summary></details>');
-    const dynInner = $('<div style="margin-top:6px; font-size:0.88em; display:flex; flex-direction:column; gap:4px;"></div>');
-    if (st.dynasty?.userFamily || st.dynasty?.charFamily || st.dynasty?.socialCircle) {
-        if (st.dynasty.userFamily) dynInner.append($('<div class="nnb-npc-status"></div>').text(`Семья ${names.user}: ${st.dynasty.userFamily}`));
-        if (st.dynasty.charFamily) dynInner.append($('<div class="nnb-npc-status"></div>').text(`Семья ${names.char}: ${st.dynasty.charFamily}`));
-        if (st.dynasty.socialCircle) dynInner.append($('<div class="nnb-npc-status"></div>').text(`Окружение: ${st.dynasty.socialCircle}`));
-    } else {
-        dynInner.append('<div class="nnb-npc-status" style="opacity:0.7;">Пока не заполнено. Нажми «Сгенерировать по чату» или впиши вручную!</div>');
-    }
-    const dynBtns = $('<div class="nnb-buttons" style="margin-top:4px;"></div>');
-    dynBtns.append($('<div class="menu_button nnb-btn-primary" style="padding:3px 9px; font-size:0.82em;"><i class="fa-solid fa-wand-magic-sparkles"></i> Сгенерировать по текущему чату</div>').on('click', async () => {
-        await generateDynastyFromChat();
-        refreshSelf();
-    }));
-    dynBtns.append($('<div class="menu_button" style="padding:3px 9px; font-size:0.82em;"><i class="fa-solid fa-pen"></i> Изменить вручную</div>').on('click', async () => {
-        st.dynasty = st.dynasty || {};
-        const uf = await askText(`Семья и семейная история ${names.user}`, st.dynasty.userFamily || '');
-        if (uf === null) return;
-        const cf = await askText(`Семья и близкий круг ${names.char}`, st.dynasty.charFamily || '');
-        if (cf === null) return;
-        const sc = await askText('Социальный круг (соседи, коллеги, знакомые)', st.dynasty.socialCircle || '');
-        if (sc === null) return;
-        st.dynasty.userFamily = uf.trim();
-        st.dynasty.charFamily = cf.trim();
-        st.dynasty.socialCircle = sc.trim();
-        await commit();
-        refreshSelf();
-    }));
-    dynInner.append(dynBtns);
-    dynDet.append(dynInner);
-    cardBox.append(dynDet);
-
     // Сворачиваемый блок: Местный колорит (виден только при нажатии!)
     if (st.time?.flavor) {
         const flvDet = $('<details class="nnb-section" style="margin-top:6px;"><summary style="font-size:0.9em;">Местный колорит (нажми, чтобы раскрыть)</summary></details>');
@@ -20254,7 +17673,7 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
 
     wrap.append(cardBox);
 
-    // 2. Сейчас надето (Наряд + Штрихи)
+    // 2. Сейчас надето
     const wornBanner = renderActiveWornBanner(st, refreshSelf);
     if (wornBanner) wrap.append(wornBanner);
 
@@ -20287,7 +17706,7 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
             info.append($('<div class="nnb-npc-status" style="font-size:0.82em; margin-top:3px;"></div>').text(item.desc));
             card.append(info);
             card.on('click', async () => {
-                await wearFromCloset(item, '', true);
+                await wearFromCloset(item);
                 refreshSelf();
             });
             cGrid.append(card);
@@ -20295,7 +17714,7 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
         wardSec.append(cGrid);
     }
 
-    const missingPicsCount = closet.filter(c => !c.image).length + personalBoxItems(st).filter(x => !x.image).length;
+    const missingPicsCount = closet.filter(c => !c.image).length;
     const wardActions = $('<div class="nnb-buttons" style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;"></div>');
     wardActions.append($('<div class="menu_button"><i class="fa-solid fa-wand-magic-sparkles"></i> +5 новых вариантов одежды</div>').on('click', () => {
         if (opts.closeModal) opts.closeModal();
@@ -20308,7 +17727,7 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
         openClosetPopup();
     }));
     if (missingPicsCount > 0) {
-        wardActions.append($(`<div class="menu_button" title="Генерирует иллюстрации для тех нарядов, духов и аксессуаров в шкафу, у которых ещё нет картинки"><i class="fa-solid fa-palette"></i> Дорисовать картинки вещам без фото (${missingPicsCount})</div>`).on('click', async () => {
+        wardActions.append($(`<div class="menu_button" title="Генерирует иллюстрации для нарядов в шкафу, у которых ещё нет картинки"><i class="fa-solid fa-palette"></i> Дорисовать картинки вещам без фото (${missingPicsCount})</div>`).on('click', async () => {
             if (opts.closeModal) opts.closeModal();
             await runDrawStarterVisuals(false);
             if (opts.inPopup) openCharacterCardPopup();
@@ -20317,8 +17736,6 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
     wardSec.append(wardActions);
     wrap.append(wardSec);
 
-    // 4. Готовые штрихи: духи и аксессуары
-    wrap.append(renderReadyAccentsBlock(st, refreshSelf));
 
     return wrap;
 }
@@ -20326,413 +17743,12 @@ function buildCharacterAndWardrobeView(st, opts = {}) {
 async function openCharacterCardPopup() {
     const st = store();
     if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    const el = $('<div class="nnb-pop nnb-pop-visual"><h3>🪪 Карточка героини и гардероб со штрихами</h3></div>');
+    const el = $('<div class="nnb-pop nnb-pop-visual"><h3>🪪 Карточка героини и гардероб</h3></div>');
     const view = buildCharacterAndWardrobeView(st, {
         inPopup: true,
         closeModal: () => closePopupOf(el),
     });
     el.append(view);
-    await openPopup(el, true);
-}
-
-async function openWorldOverviewOrCreator() {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    if (st.worldProfile) {
-        return openCharacterCardPopup();
-    }
-    return openWorldCreator(true);
-}
-
-async function openWorldCreator(forceEditor = false) {
-    const st = store();
-    if (!st) return toastr.warning('Сначала открой чат', 'Блокнот рассказчика');
-    if (busy) return toastr.info('Модель уже занята — подожди пару секунд', 'Блокнот рассказчика');
-    if (st.worldProfile && !forceEditor) {
-        return openCharacterCardPopup();
-    }
-
-    const prev = st.worldProfile || {};
-    const initStartVibe = prev.startVibe && WORLD_PRESETS.startVibes.includes(prev.startVibe) ? prev.startVibe : WORLD_PRESETS.startVibes[0];
-    const cfg = {
-        countryCode: st.time?.country || prev.countryCode || 'UK',
-        countryName: st.time?.countryName || prev.countryName || '',
-        city: st.time?.city || prev.city || 'Лондон',
-        date: st.time?.date || prev.date || '2024-10-12',
-        home: prev.home || WORLD_PRESETS.homes[0],
-        startVibe: initStartVibe,
-        job: prev.job || WORLD_PRESETS.jobs[0],
-        hobbies: Array.isArray(prev.hobbies) && prev.hobbies.length ? [...prev.hobbies] : [WORLD_PRESETS.hobbies[0], WORLD_PRESETS.hobbies[2]],
-        wealth: prev.wealth || WORLD_PRESETS.wealths[0],
-        pet: prev.pet || WORLD_PRESETS.pets[0],
-        charRel: prev.charRel || WORLD_PRESETS.charModes[0].label.replace(/\{\{char\}\}/g, storyNames().char),
-        freeWorld: prev.freeWorld !== undefined ? prev.freeWorld : true,
-    };
-
-    const el = $('<div class="nnb-pop nnb-world-creator"><h3>🌍 Создание мира и стартового набора</h3></div>');
-    el.append('<div class="nnb-pop-sub">Компактный конструктор старта: выбирай из выпадающих списков, крути 🎲 или вписывай своё через ✏️. По кнопке <b>«Создать мир»</b> плагин сгенерирует 5 локаций с крючками, NPC, <b>5 нарядов по сезону с картинками, 5 духов и 5 аксессуаров с картинками</b> и сразу откроет готовую карточку персонажа!</div>');
-
-    if (st.worldProfile) {
-        const backRow = $('<div style="margin-bottom:8px;"></div>');
-        backRow.append($('<div class="menu_button" style="display:inline-flex; width:auto; padding:4px 10px; font-size:0.85em;"><i class="fa-solid fa-id-card"></i> Открыть готовую карточку персонажа и гардероб</div>').on('click', () => {
-            closePopupOf(el);
-            openCharacterCardPopup();
-        }));
-        el.append(backRow);
-    }
-
-    const buildSelectSection = (title, options, getVal, setVal, askLabel, onAfterChange) => {
-        const sec = $('<div style="margin-top:10px;"></div>');
-        sec.append($('<div class="nnb-travel-sec-title" style="margin-bottom:4px;"></div>').text(title));
-        const row = $('<div style="display:flex; gap:6px; align-items:center;"></div>');
-        const select = $('<select class="text_pole" style="flex:1; margin:0;"></select>');
-        const diceBtn = $('<div class="menu_button" style="padding:5px 9px;" title="Случайный вариант"><i class="fa-solid fa-dice"></i></div>');
-        const penBtn = $('<div class="menu_button" style="padding:5px 9px;" title="Вписать свой вариант"><i class="fa-solid fa-pen"></i></div>');
-
-        const renderOptions = () => {
-            select.empty();
-            const cur = getVal();
-            const allOpts = options.includes(cur) || !cur ? options : [...options, cur];
-            allOpts.forEach(opt => {
-                select.append($('<option></option>').val(opt).text(opt));
-            });
-            select.val(cur);
-        };
-        select.on('change', () => {
-            setVal(String(select.val() || ''));
-            if (onAfterChange) onAfterChange();
-        });
-        diceBtn.on('click', () => {
-            setVal(pickRandom(options));
-            renderOptions();
-            if (onAfterChange) onAfterChange();
-        });
-        penBtn.on('click', async () => {
-            const custom = await askText(askLabel || title, getVal());
-            if (custom && custom.trim()) {
-                setVal(custom.trim());
-                renderOptions();
-                if (onAfterChange) onAfterChange();
-            }
-        });
-        renderOptions();
-        row.append(select, diceBtn, penBtn);
-        sec.append(row);
-        el.append(sec);
-        return sec;
-    };
-
-    // 1. Страна и город
-    const locSec = $('<div style="margin-top:10px;"></div>');
-    locSec.append('<div class="nnb-travel-sec-title" style="margin-bottom:4px;">🗺 1. Страна и город (или мир)</div>');
-    const locRow = $('<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;"></div>');
-    const countrySelect = $('<select class="text_pole" style="flex:1; min-width:140px; margin:0;"></select>');
-    const citySelect = $('<select class="text_pole" style="flex:1; min-width:140px; margin:0;"></select>');
-    const locDice = $('<div class="menu_button" style="padding:5px 9px;" title="Случайная страна и город"><i class="fa-solid fa-dice"></i></div>');
-    const locPen = $('<div class="menu_button" style="padding:5px 9px;" title="Вписать свою страну и город"><i class="fa-solid fa-pen"></i></div>');
-
-    let selectedPresetCountry = WORLD_PRESETS.countries.find(c => c.code === cfg.countryCode && c.code !== 'other') || WORLD_PRESETS.countries[0];
-    let updateWalletPreview = () => {};
-
-    const renderLocSelects = () => {
-        countrySelect.empty();
-        WORLD_PRESETS.countries.forEach((cObj, idx) => {
-            countrySelect.append($('<option></option>').val(String(idx)).text(cObj.label));
-        });
-        const cIdx = Math.max(0, WORLD_PRESETS.countries.indexOf(selectedPresetCountry));
-        countrySelect.val(String(cIdx));
-
-        citySelect.empty();
-        const cities = [...selectedPresetCountry.cities];
-        if (cfg.city && !cities.includes(cfg.city)) cities.push(cfg.city);
-        cities.forEach(cStr => {
-            citySelect.append($('<option></option>').val(cStr).text(cStr));
-        });
-        citySelect.val(cfg.city);
-        updateWalletPreview();
-    };
-
-    countrySelect.on('change', () => {
-        const idx = Number(countrySelect.val()) || 0;
-        selectedPresetCountry = WORLD_PRESETS.countries[idx] || WORLD_PRESETS.countries[0];
-        cfg.countryCode = selectedPresetCountry.code === 'other' ? '' : selectedPresetCountry.code;
-        cfg.countryName = selectedPresetCountry.code === 'other' ? selectedPresetCountry.countryName : '';
-        cfg.city = selectedPresetCountry.cities[0];
-        renderLocSelects();
-    });
-
-    citySelect.on('change', () => {
-        const cityStr = String(citySelect.val() || '');
-        if (cityStr.includes(',')) {
-            const [cPart, cnPart] = cityStr.split(',').map(x => x.trim());
-            cfg.city = cPart;
-            cfg.countryName = cnPart;
-            cfg.countryCode = '';
-        } else {
-            cfg.city = cityStr;
-        }
-        updateWalletPreview();
-    });
-
-    locDice.on('click', () => {
-        selectedPresetCountry = pickRandom(WORLD_PRESETS.countries);
-        const rawCity = pickRandom(selectedPresetCountry.cities);
-        if (rawCity.includes(',')) {
-            const [cPart, cnPart] = rawCity.split(',').map(x => x.trim());
-            cfg.city = cPart;
-            cfg.countryName = cnPart;
-            cfg.countryCode = '';
-        } else {
-            cfg.city = rawCity;
-            cfg.countryCode = selectedPresetCountry.code === 'other' ? '' : selectedPresetCountry.code;
-            cfg.countryName = selectedPresetCountry.code === 'other' ? selectedPresetCountry.countryName : '';
-        }
-        renderLocSelects();
-    });
-
-    locPen.on('click', async () => {
-        const cn = await askText('Страна или название мира (например «Италия», «Южная Корея», «Королевство Эльфов»)', COUNTRIES[cfg.countryCode]?.name || cfg.countryName || '');
-        if (cn === null) return;
-        const ct = await askText('Город или конкретное место старта', cfg.city);
-        if (ct === null) return;
-        const detected = detectCountry(cn);
-        cfg.countryCode = detected || '';
-        cfg.countryName = detected ? '' : cn.trim();
-        if (ct.trim()) cfg.city = ct.trim();
-        renderLocSelects();
-    });
-
-    locRow.append(countrySelect, citySelect, locDice, locPen);
-    locSec.append(locRow);
-    el.append(locSec);
-
-    // 2. Сезон и стартовая дата
-    const seasSec = $('<div style="margin-top:10px;"></div>');
-    seasSec.append('<div class="nnb-travel-sec-title" style="margin-bottom:4px;">🍂 2. Сезон и стартовая дата</div>');
-    const seasRow = $('<div style="display:flex; gap:6px; align-items:center;"></div>');
-    const seasSelect = $('<select class="text_pole" style="flex:1; margin:0;"></select>');
-    WORLD_PRESETS.seasons.forEach(sObj => {
-        seasSelect.append($('<option></option>').val(sObj.date).text(sObj.label));
-    });
-    const dateInput = $('<input type="date" class="text_pole" style="width:150px; margin:0;">').val(cfg.date);
-    const syncSeasonSelect = () => {
-        const curS = cfg.date ? season(cfg.date).name : 'осень';
-        const match = WORLD_PRESETS.seasons.find(sObj => sObj.label.toLowerCase().includes(curS)) || WORLD_PRESETS.seasons[0];
-        seasSelect.val(match.date);
-    };
-    syncSeasonSelect();
-    seasSelect.on('change', () => {
-        cfg.date = String(seasSelect.val() || '2024-10-12');
-        dateInput.val(cfg.date);
-    });
-    dateInput.on('change', () => {
-        if (dateInput.val()) {
-            cfg.date = dateInput.val();
-            syncSeasonSelect();
-        }
-    });
-    seasRow.append(seasSelect, dateInput);
-    seasSec.append(seasRow);
-    el.append(seasSec);
-
-    // 3. Жильё героини
-    buildSelectSection('🏢 3. Где живёт твоя героиня', WORLD_PRESETS.homes, () => cfg.home, v => { cfg.home = v; }, 'Где живёт твоя героиня?');
-
-    // 4. Точка старта
-    buildSelectSection('🧭 4. Точка старта в городе', WORLD_PRESETS.startVibes, () => cfg.startVibe, v => { cfg.startVibe = v; }, 'Точка старта / атмосфера');
-
-    // 5. Профессия
-    const jobHint = $('<div class="nnb-pop-sub" style="margin-top:3px;"></div>');
-    const updateJobHint = () => {
-        jobHint.text(isShopOwnerJob(cfg.job)
-            ? '🏪 Для хозяйки лавки модель сразу создаст 3 стартовых товара на витрине с автоматической наценкой +50%!'
-            : '');
-        jobHint.toggle(isShopOwnerJob(cfg.job));
-    };
-    const jobSec = buildSelectSection('💼 5. Профессия / занятие героини', WORLD_PRESETS.jobs, () => cfg.job, v => { cfg.job = v; }, 'Профессия или занятие твоей героини', updateJobHint);
-    jobSec.append(jobHint);
-    updateJobHint();
-
-    // 6. Хобби и увлечения
-    const hobSec = $('<div style="margin-top:10px;"></div>');
-    hobSec.append('<div class="nnb-travel-sec-title" style="margin-bottom:4px;">🎨 6. Хобби и увлечения (можно выбрать несколько)</div>');
-    const hobRow = $('<div style="display:flex; gap:6px; align-items:center;"></div>');
-    const hobSelect = $('<select class="text_pole" style="flex:1; margin:0;"></select>');
-    const hobDice = $('<div class="menu_button" style="padding:5px 9px;" title="Выбрать 2–3 случайных хобби"><i class="fa-solid fa-dice"></i></div>');
-    const hobPen = $('<div class="menu_button" style="padding:5px 9px;" title="Вписать своё хобби"><i class="fa-solid fa-pen"></i></div>');
-    const hobTags = $('<div class="nnb-chips-row nnb-travel-chips" style="margin-top:6px;"></div>');
-    const allHobbies = [...WORLD_PRESETS.hobbies];
-
-    const renderHobbies = () => {
-        cfg.hobbies.forEach(h => { if (!allHobbies.includes(h)) allHobbies.push(h); });
-        hobSelect.empty();
-        hobSelect.append($('<option value=""></option>').text(`Выбрано хобби: ${cfg.hobbies.length} — нажми, чтобы добавить/убрать…`));
-        allHobbies.forEach(h => {
-            const active = cfg.hobbies.includes(h);
-            hobSelect.append($('<option></option>').val(h).text(`${active ? '✓ ' : '+ '}${h}`));
-        });
-        hobSelect.val('');
-
-        hobTags.empty();
-        cfg.hobbies.forEach(h => {
-            const tag = $('<div class="nnb-travel-chip active" style="padding:3px 9px; font-size:0.84em;" title="Нажми, чтобы убрать" tabindex="0"></div>').text(`${h} ✕`);
-            tag.on('click', () => {
-                if (cfg.hobbies.length > 1) {
-                    cfg.hobbies = cfg.hobbies.filter(x => x !== h);
-                    renderHobbies();
-                } else {
-                    toastr.info('Оставь хотя бы одно увлечение или выбери другое из списка', '🎨 Хобби');
-                }
-            });
-            hobTags.append(tag);
-        });
-    };
-
-    hobSelect.on('change', () => {
-        const val = String(hobSelect.val() || '');
-        if (!val) return;
-        if (cfg.hobbies.includes(val)) {
-            if (cfg.hobbies.length > 1) cfg.hobbies = cfg.hobbies.filter(x => x !== val);
-        } else {
-            cfg.hobbies.push(val);
-        }
-        renderHobbies();
-    });
-    hobDice.on('click', () => {
-        const count = 2 + (Math.random() < 0.5 ? 1 : 0);
-        cfg.hobbies = shuffle(allHobbies).slice(0, count);
-        renderHobbies();
-    });
-    hobPen.on('click', async () => {
-        const custom = await askText('Добавить своё хобби или увлечение');
-        if (custom && custom.trim()) {
-            const val = custom.trim();
-            if (!allHobbies.includes(val)) allHobbies.push(val);
-            if (!cfg.hobbies.includes(val)) cfg.hobbies.push(val);
-            renderHobbies();
-        }
-    });
-    renderHobbies();
-    hobRow.append(hobSelect, hobDice, hobPen);
-    hobSec.append(hobRow, hobTags);
-    el.append(hobSec);
-
-    // 7. Достаток и стартовый кошелёк
-    const walletHint = $('<div class="nnb-pop-sub" style="margin-top:3px;"></div>');
-    updateWalletPreview = () => {
-        const cur = detectCurrencyForPlace(cfg.countryCode, cfg.countryName, cfg.city);
-        const bal = startingBalanceForWealth(cfg.wealth, cur);
-        walletHint.text(`💰 Стартовый капитал в кошельке: ${bal.toLocaleString('ru-RU')} ${cur} (рассчитан автоматически по стране и достатку)`);
-    };
-    const wealthSec = buildSelectSection('💎 7. Достаток и стартовый бюджет', WORLD_PRESETS.wealths, () => cfg.wealth, v => { cfg.wealth = v; }, 'Достаток героини', updateWalletPreview);
-    wealthSec.append(walletHint);
-    renderLocSelects();
-
-    // 8. Домашний питомец
-    buildSelectSection('🐾 8. Домашний питомец', WORLD_PRESETS.pets, () => cfg.pet, v => { cfg.pet = v; }, 'Какой питомец живёт дома?');
-
-    // 9. Формат романтики / Кем приходится {{char}}
-    const charName = storyNames().char;
-    const charModes = WORLD_PRESETS.charModes.map(m => ({ ...m, text: m.label.replace(/\{\{char\}\}/g, charName) }));
-    const relSec = $('<div style="margin-top:10px;"></div>');
-    relSec.append('<div class="nnb-travel-sec-title" style="margin-bottom:4px;">💞 9. Любовный интерес и роль карточки на старте</div>');
-    const relRow = $('<div style="display:flex; gap:6px; align-items:center;"></div>');
-    const relSelect = $('<select class="text_pole" style="flex:1; margin:0;"></select>');
-    const relPen = $('<div class="menu_button" style="padding:5px 9px;" title="Вписать свой вариант"><i class="fa-solid fa-pen"></i></div>');
-    const relHint = $('<div class="nnb-pop-sub" style="margin-top:4px;"></div>');
-
-    const renderRelSelect = () => {
-        relSelect.empty();
-        charModes.forEach(m => {
-            relSelect.append($('<option></option>').val(m.text).text(m.text));
-        });
-        if (cfg.charRel && !charModes.some(m => m.text === cfg.charRel)) {
-            relSelect.append($('<option></option>').val(cfg.charRel).text(cfg.charRel));
-        }
-        relSelect.val(cfg.charRel);
-        relHint.text(cfg.freeWorld
-            ? '💡 В режиме «Свободная игра без стартового любовного интереса» переписывать карточку потом НЕ нужно — любого приглянувшегося NPC можно в 1 клик сделать главным фаворитом через ❤️ во вкладке «👥 Герои».'
-            : `На старте учитывается связь с ${charName}: ${cfg.charRel}`);
-    };
-    relSelect.on('change', () => {
-        const val = String(relSelect.val() || '');
-        cfg.charRel = val;
-        const found = charModes.find(m => m.text === val);
-        cfg.freeWorld = found ? found.freeWorld : false;
-        renderRelSelect();
-    });
-    relPen.on('click', async () => {
-        const custom = await askText(`Кем приходится ${charName} на старте?`, cfg.charRel);
-        if (custom && custom.trim()) {
-            cfg.charRel = custom.trim();
-            cfg.freeWorld = false;
-            renderRelSelect();
-        }
-    });
-    renderRelSelect();
-    relRow.append(relSelect, relPen);
-    relSec.append(relRow, relHint);
-    el.append(relSec);
-
-    // Кнопки запуска
-    const actRow = $('<div class="nnb-pop-row" style="margin-top:16px; gap:10px;"></div>');
-    const createBtn = $('<div class="menu_button nnb-btn-primary" style="flex:1; padding:10px 14px; font-weight:600; text-align:center;"><i class="fa-solid fa-wand-magic-sparkles"></i> Создать мир: 5 локаций + NPC + 5 нарядов, 5 духов и 5 аксессуаров с картинками</div>');
-    const saveOnlyProfileBtn = $('<div class="menu_button" title="Сохранить настройки и открыть карточку персонажа"><i class="fa-solid fa-floppy-disk"></i> Только сохранить параметры</div>');
-
-    const applyBaseSettings = (preserveWallet = false) => {
-        st.worldProfile = { ...cfg };
-        st.direction.time = true;
-        st.direction.map = true;
-        st.direction.npcs = true;
-        st.direction.wardrobe = true;
-        st.direction.livingWorld = true;
-        st.direction.shopMode = isShopOwnerJob(cfg.job);
-        st.time.date = cfg.date;
-        st.time.country = cfg.countryCode;
-        st.time.countryName = cfg.countryName;
-        st.time.city = cfg.city;
-        const cur = detectCurrencyForPlace(cfg.countryCode, cfg.countryName, cfg.city);
-        const bal = startingBalanceForWealth(cfg.wealth, cur);
-        if (!preserveWallet) st.wallet = { balance: bal, currency: cur };
-    };
-
-    saveOnlyProfileBtn.on('click', async () => {
-        const preserveWallet = Number.isFinite(st.wallet?.balance);
-        applyBaseSettings(preserveWallet);
-        closePopupOf(el);
-        await commit();
-        renderDirection();
-        toastr.success(`Параметры сохранены! ${preserveWallet ? 'Кошелёк не изменён' : 'Стартовый кошелёк'}: ${formatMoney(st.wallet.balance, st)}`, '🌍 Создание мира');
-        await openCharacterCardPopup();
-    });
-
-    createBtn.on('click', async () => {
-        applyBaseSettings();
-        closePopupOf(el);
-        await commit();
-        renderDirection();
-        await withBusy('🌍 Создаём мир, 5 локаций с крючками, NPC, 5 нарядов, 5 духов и 5 аксессуаров…', async s2 => {
-            const raw = await quietGenerate(buildWorldCreationPrompt(s2, cfg));
-            s2.lastRaw = String(raw ?? '');
-            const counts = applyWorldCreationResult(s2, cfg, raw);
-            if (settings().events && s2.time.date) await holidayStep(s2);
-            if (wantImages()) {
-                await drawWorldStarterVisuals(s2, false);
-            }
-            const counterNote = counts.counter ? ` · На прилавке: ${counts.counter} тов.` : '';
-            toastr.success(
-                `Готово! На карте: ${counts.places} лок. · NPC: ${counts.npcs} · В шкафу: ${counts.closet} нарядов · Духи: ${counts.perfumes} · Аксессуары: ${counts.accessories}${counterNote}`,
-                '🌍 Мир создан!',
-                { timeOut: 10000 }
-            );
-        });
-        renderDirection();
-        await openCharacterCardPopup();
-    });
-
-    actRow.append(createBtn, saveOnlyProfileBtn);
-    el.append(actRow);
-
     await openPopup(el, true);
 }
 
@@ -20747,14 +17763,12 @@ const PANEL_HTML = `
       <label class="checkbox_label"><input type="checkbox" id="nnb_enabled"> Включено</label>
       <div class="nnb-buttons">
         <div class="menu_button" id="nnb_open_book"><i class="fa-solid fa-book-open"></i> Открыть блокнот</div>
-        <div class="menu_button" id="nnb_open_world"><i class="fa-solid fa-earth-americas"></i> Создать мир</div>
         <div class="menu_button" id="nnb_open_stats"><i class="fa-solid fa-chart-column"></i> Статистика</div>
       </div>
       <div class="nnb-status"></div>
       <label class="checkbox_label"><input type="checkbox" id="nnb_toasts"> Уведомлять о новых записях</label>
       <label class="checkbox_label"><input type="checkbox" id="nnb_spoilers"> Не подглядывать (размыть записи)</label>
       <label class="checkbox_label"><input type="checkbox" id="nnb_ff_on"> Кнопка ⏩ «Дальше» у поля ввода</label>
-      <label class="checkbox_label"><input type="checkbox" id="nnb_accents"> Штрихи к образу и шкатулка</label>
       <label class="checkbox_label"><input type="checkbox" id="nnb_action_prompts"> 💡 Подсказки действий в конце сообщений</label>
 
       <details class="nnb-set" open>
@@ -20913,8 +17927,7 @@ const BOOK_TABS = [
     { id: 'plot', icon: '🪪', title: 'Героиня' },
     { id: 'heroes', icon: '👥', title: 'Герои', need: d => d.npcs || d.arcs },
     { id: 'ward', icon: '👗', title: 'Гардероб', need: d => d.wardrobe },
-    { id: 'box', icon: '🎁', title: 'Шкатулка', need: d => d.gacha || (d.wardrobe && !!settings().accents) },
-    { id: 'map', icon: '🗺', title: 'Карта', need: d => d.map },
+    { id: 'box', icon: '🎁', title: 'Шкатулка', need: d => d.gacha },
     { id: 'time', icon: '📅', title: 'Время', need: d => d.time },
     { id: 'ideas', icon: '🪶', title: 'Задумки' },
     { id: 'album', icon: '🖼', title: 'Альбом' },
@@ -20927,7 +17940,6 @@ const BOOK_HTML = `
     <span class="nnb-status"></span>
     <div class="menu_button nnb-book-think" id="nnb_turbo_now" title="⚡ Ускорение Таверны и Турбо-режим чата (сворачивание старых постов и картинок + сжатие PNG)"><i class="fa-solid fa-bolt"></i></div>
       <div class="menu_button nnb-book-think" id="nnb_migrate_now" title="🚀 Переезд в новый чат (сохранить блокнот и сделать саммари истории)"><i class="fa-solid fa-suitcase-rolling"></i></div>
-    <div class="menu_button nnb-book-think" id="nnb_world_now" title="Создание мира и стартового набора"><i class="fa-solid fa-earth-americas"></i></div>
     <div class="menu_button nnb-book-think" id="nnb_think_now" title="Подумать сейчас"><i class="fa-solid fa-feather"></i></div>
     <div class="menu_button nnb-book-think" id="nnb_compress_now" title="🗜 Сжать записи блокнота (меньше токенов)"><i class="fa-solid fa-compress"></i></div>
     <div class="menu_button nnb-book-think" id="nnb_stop_all" title="⏹ Остановить все генерации блокнота (размышление, картинки, комиксы, саммари)"><i class="fa-solid fa-stop"></i></div>
@@ -21028,14 +18040,11 @@ const BOOK_HTML = `
         <b>Что ведёт блокнот в этом чате</b>
         <label class="checkbox_label"><input type="checkbox" id="nnb_intrigues_on"> Тайны и интриги</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_npcs_on"> Карточки героев и связи</label>
-        <label class="checkbox_label"><input type="checkbox" id="nnb_spicy_friction_on"> 🌶 С перчинкой: бытовые ссоры, ревность и недопонимания (без угрозы отношениям)</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_arcs_on"> Развитие персонажей</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_time_on"> Время и место</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_wardrobe_on"> Гардероб</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_gacha_on"> Находки и случаи (гача)</label>
-        <label class="checkbox_label"><input type="checkbox" id="nnb_map_on"> Карта</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_living_world_on"> Живой мир (точки интереса)</label>
-        <label class="checkbox_label"><input type="checkbox" id="nnb_shop_mode_on"> Режим хозяйки лавки (прилавок и покупатели)</label>
         <label class="checkbox_label"><input type="checkbox" id="nnb_book_action_prompts"> Заготовленные варианты хода в конце сообщений</label>
       </div>
       <div class="nnb-direction">
@@ -21064,7 +18073,6 @@ const BOOK_HTML = `
     <div class="nnb-pane" data-pane="heroes"><div id="nnb_npc_list"></div><div id="nnb_arc_list"></div></div>
     <div class="nnb-pane" data-pane="ward"><div id="nnb_wardrobe_box"></div></div>
     <div class="nnb-pane" data-pane="box"><div id="nnb_box_box"></div></div>
-    <div class="nnb-pane" data-pane="map"><div id="nnb_map_box"></div></div>
     <div class="nnb-pane" data-pane="time"><div id="nnb_time_box"></div></div>
     <div class="nnb-pane" data-pane="album"><div id="nnb_album_box"></div></div>
   </div>
@@ -21401,7 +18409,7 @@ function nnbCompressCollect(st) {
     for (const n of heroes) {
         const key = n.isMainChar ? 'main' : `npc:${n.id}`;
         add('npc', n, 'card', `ГЕРОЙ ${n.name}`, key);
-        for (const [f, ru] of [['likes', 'любит'], ['dream', 'мечта'], ['fear', 'страх'], ['turnOns', 'заводит']]) add('prof', n, f, `ГЕРОЙ ${n.name} — ${ru}`, key);
+        for (const [f, ru] of [['likes', 'любит'], ['dream', 'мечта'], ['fear', 'страх']]) add('prof', n, f, `ГЕРОЙ ${n.name} — ${ru}`, key);
     }
     for (const r of (st.relationships || [])) add('rel', r, 'desc', `СВЯЗЬ ${r.a} ${r.arrow || '↔'} ${r.b}`, `rel:${r.id}`);
     for (const it of (st.intrigues || [])) add('intr', it, 'text', `ТАЙНА T${it.id}`, `intr:${it.id}`);
@@ -21578,15 +18586,10 @@ const NNB_MODULES = [
     { scope: 'chat', key: 'rels', label: '🔗 Связи между героями' },
     { scope: 'chat', key: 'arcs', label: '🌱 Арки развития героев' },
     { scope: 'chat', key: 'intrigues', label: '🕵 Интриги и тайны' },
-    { scope: 'chat', key: 'map', label: '🗺 Карта мест' },
     { scope: 'chat', key: 'livingWorld', label: '🌆 Живой мир (детали локаций)' },
-    { scope: 'chat', key: 'worldInject', label: '🏠 Профиль мира в промпте (жильё, работа, окружение)' },
     { scope: 'chat', key: 'worldEvents', label: '🏘 Новости окружения и сны в промпте' },
     { scope: 'chat', key: 'wardrobe', label: '👗 Гардероб' },
     { scope: 'chat', key: 'gacha', label: '🎰 Гача' },
-    { scope: 'chat', key: 'shopMode', label: '🏪 Лавка' },
-    { scope: 'chat', key: 'autoBoxItems', label: '📦 Авто-шкатулка (вещи из сюжета)' },
-    { scope: 'chat', key: 'spicyFriction', label: '🌶 Острые трения между героями' },
     { scope: 'global', key: 'enabled', label: '📖 Блокнот включён целиком' },
     { scope: 'global', key: 'autoThink', label: '🪶 Фоновое размышление (без него — только по кнопке)' },
     { scope: 'global', key: 'externalMemory', label: '🧠 Память ведёт Memory Books — не слать летопись и хронику блокнота' },
@@ -21835,7 +18838,6 @@ function renderPanel(forceFull = false) {
     if (bookTab === 'plot') safeRender('направление', renderDirection, true);
     else if (bookTab === 'ward') safeRender('гардероб', renderWardrobe, st);
     else if (bookTab === 'box') safeRender('шкатулка', renderBox, st);
-    else if (bookTab === 'map') safeRender('карта', renderMap, st);
     else if (bookTab === 'album') safeRender('альбом', renderAlbum, st);
     else if (bookTab === 'time') safeRender('время', renderTime, st);
     else if (bookTab === 'heroes') {
@@ -21903,32 +18905,17 @@ function renderDirection(forceFull = false) {
     $('#nnb_mix').val(st?.direction.mixMode ?? 'and').prop('disabled', !enabled);
     $('#nnb_intrigues_on').prop('checked', !!st?.direction.intrigues).prop('disabled', !enabled);
     $('#nnb_npcs_on').prop('checked', !!st?.direction.npcs).prop('disabled', !enabled);
-    $('#nnb_spicy_friction_on').prop('checked', st ? st.direction.spicyFriction !== false : true).prop('disabled', !enabled);
     $('#nnb_arcs_on').prop('checked', !!st?.direction.arcs).prop('disabled', !enabled);
     $('#nnb_time_on').prop('checked', !!st?.direction.time).prop('disabled', !enabled);
     $('#nnb_lines').val(st?.direction.lines ?? '').prop('disabled', !enabled);
     $('#nnb_wardrobe_on').prop('checked', !!st?.direction.wardrobe).prop('disabled', !enabled);
     $('#nnb_gacha_on').prop('checked', !!st?.direction.gacha).prop('disabled', !enabled);
-    $('#nnb_map_on').prop('checked', !!st?.direction.map).prop('disabled', !enabled);
     $('#nnb_living_world_on').prop('checked', st ? st.direction.livingWorld !== false : false).prop('disabled', !enabled);
-    $('#nnb_shop_mode_on').prop('checked', !!st?.direction?.shopMode).prop('disabled', !enabled);
     $('#nnb_book_action_prompts').prop('checked', !!settings().actionPrompts);
     if (!forceFull && !$('#nnb_book').is(':visible')) return;
     if (bookTab !== 'plot' && $('#nnb_book').is(':visible')) return;
     const worldHost = $('#nnb_world_card_host').empty();
     if (st) {
-        if (!st.worldProfile) {
-            const promo = $(`
-              <div class="nnb-direction" style="border:1px solid color-mix(in srgb, var(--SmartThemeQuoteColor, #8b78c4) 40%, transparent); border-radius:10px; padding:10px; margin-bottom:10px;">
-                <b>Быстрый старт и конструктор мира</b>
-                <small>Можно создать стартовый мир с нуля (5 локаций, NPC, 5 нарядов, 5 духов и 5 аксессуаров) или пользоваться карточкой героини и гардеробом ниже прямо в уже идущей ролевой!</small>
-                <div class="nnb-buttons" style="margin-top:6px;">
-                  <div class="menu_button nnb-btn-primary" id="nnb_create_world_btn"><i class="fa-solid fa-earth-americas"></i> Открыть конструктор мира</div>
-                </div>
-              </div>`);
-            promo.find('#nnb_create_world_btn').on('click', () => { closeBook(); openWorldCreator(true); });
-            worldHost.append(promo);
-        }
         worldHost.append(buildCharacterAndWardrobeView(st, { inPopup: false }));
     }
 }
@@ -22172,8 +19159,7 @@ ${digest.mentionsText || '(few direct mentions in the text)'}
 ${digest.lastSceneLines}
 
 IMPORTANT RULES FOR THE PROFILE AND KEYS FIELDS (values in Russian, keys exactly as given):
-— In the fields «заноза», «ревность», «цепляет», «охлаждает», «мечта», «страх», «любит», «не_любит» write ONLY GENERAL, PERMANENT traits of the character AS A WHOLE!
-— It is STRICTLY FORBIDDEN to put one-off situations, items of clothing or specific names from the latest posts into «заноза» or «ревность» (e.g. do NOT write «требует отдать кардиган» or «переписка с Этель вечером» — phrase general tendencies of character instead).
+— In the fields «мечта», «страх», «любит», «не_любит» write ONLY GENERAL, PERMANENT traits of the character AS A WHOLE!
 
 IMPORTANT — CALIBRATION OF «тело=0..100» (the body's state RIGHT NOW in the last chat message):
 — 0–14 = calm body (ordinary talk, chores, sleep or rest AFTER intimacy);
@@ -22186,18 +19172,16 @@ Reply with lines by the template, no explanations (each command strictly on one 
 ${cardInstruction}
 NPCSTATE [${n.name}]: where they are and what they are doing RIGHT NOW in the last message (1 short phrase)
 PROFILE [${n.name}]: внешность_en=exact English appearance tags for Danbooru/NovelAI (if the character is from a known anime/game, start with ${NNB_CANON_TAG_RULE}!) | мечта=their global life goal or aspiration (don't fixate on one holiday spot) | страх=a deep fear or vulnerability of character | любит=favourite things, style, food, habits in general | не_любит=what they dislike in life and people in general
-${isRom ? `KEYS [${n.name}]: цепляет=general behaviour and caresses that hook them | охлаждает=general turn-offs of character | заноза=what they usually get stubborn or grumble about BY CHARACTER (no one-off trivia from the last post!) | ревность=what makes them jealous BY CHARACTER (no specific chats/names from the last post!) | свет=доверие/искра/инициатива/слоубёрн | тело=тепло/контроль/искра/импульс
+${isRom ? `KEYS [${n.name}]: свет=доверие/искра/инициатива/слоубёрн | тело=тепло/контроль/искра/импульс
 SCALE [${n.name}]: дружба=exact_number_from_-100_to_100 | романтика=exact_number_from_0_to_100 | тело=exact_number_from_0_to_100_by_the_last_post` : `SCALE [${n.name}]: дружба=exact_number_from_-100_to_100`}]`;
             const raw = await quietGenerate(prompt);
             const wasLocked = n.locked;
             n.locked = false;
             if (needFullRebuild) n._replaceCardFull = true;
             // Если пользователь нажал «Дополнить фактами из ролевой» (cardMode === 'append'), НЕ перезаписываем уже заполненные поля Sims и ключей (заполняем только пустые)
-            n._allowOverwriteKeys = cardMode !== 'append';
             n._allowOverwriteProfile = cardMode !== 'append';
             parseAndApply(raw);
             delete n._replaceCardFull;
-            delete n._allowOverwriteKeys;
             delete n._allowOverwriteProfile;
             n.locked = wasLocked !== undefined ? wasLocked : true;
             await commit();
@@ -22740,82 +19724,6 @@ async function openNpcCardPopup(n) {
             selectsRow.append(bsCol, glCol);
             scalesBox.append(selectsRow);
 
-            const autoFitKeyArea = elArea => {
-                try {
-                    elArea.style.height = 'auto';
-                    elArea.style.height = Math.max(44, elArea.scrollHeight + 2) + 'px';
-                } catch (e) { /* ignore */ }
-            };
-            const keysGrid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:10px; margin-top:8px;"></div>');
-            const onCol = $('<div style="display:flex; flex-direction:column;"><div style="font-size:0.82em; font-weight:600; opacity:0.9; margin-bottom:3px;">Ключи (что его цепляет, влюбляет и заводит):</div></div>');
-            const onInp = $('<textarea class="text_pole" rows="2" style="width:100%; margin:0; resize:vertical; line-height:1.38; white-space:pre-wrap;" placeholder="Нажми «Заполнить по чату» вверху или впиши своё…"></textarea>').val(n.turnOns || '');
-            onInp.on('input', function () { autoFitKeyArea(this); });
-            onInp.on('change', async function () {
-                n.turnOns = String($(this).val() || '').trim();
-                await commit();
-            });
-            setTimeout(() => autoFitKeyArea(onInp[0]), 20);
-            onCol.append(onInp);
-
-            const offCol = $('<div style="display:flex; flex-direction:column;"><div style="font-size:0.82em; font-weight:600; opacity:0.9; margin-bottom:3px;">Стоп-факторы (что охлаждает и отталкивает):</div></div>');
-            const offInp = $('<textarea class="text_pole" rows="2" style="width:100%; margin:0; resize:vertical; line-height:1.38; white-space:pre-wrap;" placeholder="Нажми «Заполнить по чату» вверху или впиши своё…"></textarea>').val(n.turnOffs || '');
-            offInp.on('input', function () { autoFitKeyArea(this); });
-            offInp.on('change', async function () {
-                n.turnOffs = String($(this).val() || '').trim();
-                await commit();
-            });
-            setTimeout(() => autoFitKeyArea(offInp[0]), 20);
-            offCol.append(offInp);
-            keysGrid.append(onCol, offCol);
-            scalesBox.append(keysGrid);
-
-            // 🎭 Тонус («С какой ноги встал» — по умолч. Выключено) + Бытовая заноза и Личные границы
-            const spiceBox = $('<div style="margin-top:10px; padding-top:8px; border-top:1px dashed color-mix(in srgb, var(--SmartThemeBorderColor) 60%, transparent);"></div>');
-            spiceBox.append('<div style="font-weight:700; font-size:0.88em; margin-bottom:6px;">🌶 Характер в быту, границы и тонус (по желанию)</div>');
-
-            const moodRow = $('<div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-bottom:8px;"></div>');
-            moodRow.append('<div style="font-size:0.82em; opacity:0.85;">🎭 Настроение дня (тонус в сцене):</div>');
-            const moodSel = $('<select class="text_pole" style="flex:1; min-width:210px; margin:0;"></select>');
-            Object.values(DAILY_MOOD_OPTIONS).forEach(o => moodSel.append($('<option></option>').val(o.id).text(o.label)));
-            moodSel.val(n.dailyMood || 'off').on('change', async function () {
-                n.dailyMood = String($(this).val() || 'off');
-                await commit();
-                renderModalContent();
-            });
-            const moodOffBtn = $('<div class="menu_button" style="width:auto; padding:4px 9px; font-size:0.82em;" title="Отключить настроение дня и очистить триггеры ревности"><i class="fa-solid fa-ban"></i> Отключить тонус и ревность</div>').on('click', async () => {
-                n.dailyMood = 'off';
-                n.jealousyTriggers = '';
-                await commit();
-                renderModalContent();
-                toastr.info('Настроение дня выключено, а триггеры ревности очищены!', '🎭 Карточка героя');
-            });
-            moodRow.append(moodSel, moodOffBtn);
-            spiceBox.append(moodRow);
-
-            const peevesGrid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:10px;"></div>');
-            const peeveCol = $('<div style="display:flex; flex-direction:column;"><div style="font-size:0.82em; font-weight:600; opacity:0.9; margin-bottom:3px;">💢 Бытовая заноза (в чём упрямится и спорит в быту):</div></div>');
-            const peeveInp = $('<textarea class="text_pole" rows="2" style="width:100%; margin:0; resize:vertical; line-height:1.38; white-space:pre-wrap;" placeholder="Оставь пустым или укажи бытовую привычку…"></textarea>').val(n.petPeeves || '');
-            peeveInp.on('input', function () { autoFitKeyArea(this); });
-            peeveInp.on('change', async function () {
-                n.petPeeves = String($(this).val() || '').trim();
-                await commit();
-            });
-            setTimeout(() => autoFitKeyArea(peeveInp[0]), 20);
-            peeveCol.append(peeveInp);
-
-            const jealCol = $('<div style="display:flex; flex-direction:column;"><div style="font-size:0.82em; font-weight:600; opacity:0.9; margin-bottom:3px;">👀 Личные границы / ревность (оставь пустым, чтобы не ревновал):</div></div>');
-            const jealInp = $('<textarea class="text_pole" rows="2" style="width:100%; margin:0; resize:vertical; line-height:1.38; white-space:pre-wrap;" placeholder="Оставь пустым, чтобы персонаж не ревновал к друзьям и знакомым…"></textarea>').val(n.jealousyTriggers || '');
-            jealInp.on('input', function () { autoFitKeyArea(this); });
-            jealInp.on('change', async function () {
-                n.jealousyTriggers = String($(this).val() || '').trim();
-                await commit();
-            });
-            setTimeout(() => autoFitKeyArea(jealInp[0]), 20);
-            jealCol.append(jealInp);
-
-            peevesGrid.append(peeveCol, jealCol);
-            spiceBox.append(peevesGrid);
-            scalesBox.append(spiceBox);
         }
         el.append(scalesBox);
         el.append(nnbNpcWardrobeBox(n, renderModalContent));
@@ -22942,14 +19850,10 @@ async function openNpcCardPopup(n) {
         simsBox.append(simsGrid);
         el.append(simsBox);
 
-        // 3. Связи и подарки
+        // 3. Связи
         const rels = (st.relationships || []).filter(r => matchesCharacterName(r.a, n.name) || matchesCharacterName(r.b, n.name));
-        const gifts = (st.wardrobe?.box || []).filter(x => x.giftedTo && matchesCharacterName(x.giftedTo, n.name));
         const relBox = $('<div class="nnb-note" style="margin:6px 0; padding:10px 12px;"></div>');
-        relBox.append('<div style="font-weight:700; margin-bottom:4px;">Связи и подарки</div>');
-        if (gifts.length) {
-            relBox.append($('<div class="nnb-npc-status nnb-gift-chips" style="margin-bottom:6px;"></div>').text('Подарки от тебя: ' + gifts.map(g => `«${g.title}»`).join(', ')));
-        }
+        relBox.append('<div style="font-weight:700; margin-bottom:4px;">Связи</div>');
         if (!rels.length) {
             relBox.append('<div class="nnb-npc-status" style="opacity:0.7;">Зафиксированных связей пока нет.</div>');
         } else {
@@ -23006,14 +19910,9 @@ function serializeNpcForUniverse(n, st) {
         fear: n.fear || '',
         likes: n.likes || '',
         dislikes: n.dislikes || '',
-        turnOns: n.turnOns || '',
-        turnOffs: n.turnOffs || '',
-        petPeeves: n.petPeeves || '',
-        jealousyTriggers: n.jealousyTriggers || '',
         greenLight: n.greenLight || 'emotional_trust',
         bodyStyle: n.bodyStyle || 'soft_warm',
         publicRole: n.publicRole || '',
-        dailyMood: n.dailyMood || 'off',
         intimateRole: n.intimateRole || 'equal',
         intimateStyle: n.intimateStyle || 'tender_harmony',
         intimateTags: Array.isArray(n.intimateTags) ? [...n.intimateTags] : [],
@@ -23149,14 +20048,9 @@ async function openNpcUniverseModal(st) {
                     target.fear = src.fear || '';
                     target.likes = src.likes || '';
                     target.dislikes = src.dislikes || '';
-                    target.turnOns = src.turnOns || '';
-                    target.turnOffs = src.turnOffs || '';
-                    target.petPeeves = src.petPeeves || '';
-                    target.jealousyTriggers = src.jealousyTriggers || '';
                     target.greenLight = src.greenLight || 'emotional_trust';
                     target.bodyStyle = src.bodyStyle || 'soft_warm';
                     target.publicRole = src.publicRole || '';
-                    target.dailyMood = src.dailyMood || 'off';
                     target.intimateRole = (src.intimateRole && src.intimateRole !== 'switch_equal') ? src.intimateRole : 'equal';
                     target.intimateStyle = src.intimateStyle || 'tender_harmony';
                     target.intimateTags = Array.isArray(src.intimateTags) ? [...src.intimateTags] : [];
@@ -23806,14 +20700,10 @@ function renderNpcs(st) {
         row.find('.nnb-meta').text((n.favorite ? '❤️ ' : '') + n.name + (n.isMainChar ? ' · Карточка чата' : ''));
 
         // Компактная строка шкал (романтика и состояние тела — только у основного героя / ❤️ фаворита)
-        const moodBadge = isRomanticTarget(n) && n.dailyMood && DAILY_MOOD_OPTIONS[n.dailyMood]
-            ? DAILY_MOOD_OPTIONS[n.dailyMood].short
-            : '';
         const scaleParts = [
             `${friendshipTierLabel(n.friendship)} (${n.friendship > 0 ? '+' : ''}${n.friendship})`,
             (isRomanticTarget(n) && n.romance > 0) ? `${romanceTierLabel(n.romance)} (${n.romance}%)` : '',
             (isRomanticTarget(n) && n.spark >= 15) ? `${sparkTierLabel(n.spark)}` : '',
-            moodBadge,
         ].filter(Boolean);
         row.find('.nnb-npc-scales-line').text(scaleParts.join(' · '));
 
@@ -23824,13 +20714,10 @@ function renderNpcs(st) {
             const arr = r.arrow === '→' ? (matchesCharacterName(r.a, n.name) ? '→' : '←') : '↔';
             return `${arr} ${other}${r.type ? ` (${r.type})` : ''}`;
         }).join(' · ');
-        const gifts = (st.wardrobe?.box || []).filter(x => x.giftedTo && matchesCharacterName(x.giftedTo, n.name));
-        const giftStr = gifts.length ? `🎁 ${gifts.map(g => g.title).join(', ')}` : '';
 
         const statusAndRels = [
             n.status ? `Сейчас: ${n.status}` : '',
             relStr ? `Связи: ${relStr}` : '',
-            giftStr,
         ].filter(Boolean).join('  |  ');
 
         if (statusAndRels) row.find('.nnb-npc-cur-status').text(statusAndRels);
@@ -25449,12 +22336,10 @@ function placeMesButtons() {
             }
         });
         const lastMes = mes.last();
-        const lastButtonsSig = `${lastMes.attr('mesid')}|${!!shopModeOn(st)}|${!!mapOn(st)}|${!!gachaOn(st)}|${!!st.direction.wardrobe}|${!!settings().actionPrompts}`;
-        if (lastMes.length && (lastMes.attr('data-nnb-last-sig') !== lastButtonsSig || !lastMes.find('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-map, .nnb-mes-customer, .nnb-mes-actions-btn').length)) {
-            $('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-map, .nnb-mes-customer, .nnb-mes-actions-btn').remove();
+        const lastButtonsSig = `${lastMes.attr('mesid')}|${!!gachaOn(st)}|${!!st.direction.wardrobe}|${!!settings().actionPrompts}`;
+        if (lastMes.length && (lastMes.attr('data-nnb-last-sig') !== lastButtonsSig || !lastMes.find('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-actions-btn').length)) {
+            $('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-actions-btn').remove();
             const lastBox = lastMes.find('.mes_buttons').first();
-            if (lastBox.length && shopModeOn(st)) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-customer fa-solid fa-bell-concierge interactable" title="Лавка: следующий покупатель" tabindex="0"></div>');
-            if (lastBox.length && mapOn(st)) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-map fa-solid fa-map interactable" title="Карта: куда пойти" tabindex="0"></div>');
             if (lastBox.length && gachaOn(st)) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-gacha fa-solid fa-dice interactable" title="Находки: испытать удачу" tabindex="0"></div>');
             if (lastBox.length && st.direction.wardrobe) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-ward fa-solid fa-shirt interactable" title="Гардероб: подобрать образ" tabindex="0"></div>');
             if (lastBox.length && settings().actionPrompts && !lastMes.hasClass('is_user')) {
@@ -26036,15 +22921,12 @@ function toggleActionPromptsFromMenu() {
 // Окно «Ещё…» из палочки: редкие функции плитками
 function openMoreActionsPopup() {
     const tiles = [
-        ['fa-map', 'Карта: куда пойти', () => showMapPopup()],
         ['fa-dice', 'Находки: испытать удачу', () => startGacha()],
         ['fa-images', 'Альбом', () => openBook('album')],
         ['fa-clapperboard', 'За кадром: что у остальных', offscreenCutaway],
         ['fa-comments', 'Темы для разговора', () => openTopicsPopup()],
         ['fa-fire', 'Мода и тренды сезона', () => openTrendsModal()],
-        ['fa-house-chimney', 'Мой дом: комната и предметы', () => openHomeModal()],
-        ['fa-earth-americas', 'Мир и карточка героини', () => openWorldOverviewOrCreator()],
-        shopModeOn(store()) ? ['fa-bell-concierge', 'Лавка: следующий покупатель', () => nextShopCustomer()] : null,
+        ['fa-id-card', 'Карточка героини', () => openCharacterCardPopup()],
         ['fa-lightbulb', settings().actionPrompts ? 'Варианты хода: выключить' : 'Варианты хода: включить', toggleActionPromptsFromMenu],
         ['fa-suitcase-rolling', 'Переезд в новый чат', () => openChatMigrationModal()],
         ['fa-bolt', 'Ускорение Таверны (турбо)', () => openChatTurboSettingsPopup()],
@@ -26128,17 +23010,9 @@ jQuery(async () => {
         e.stopPropagation();
         startWardrobe();
     });
-    $(document).on('click', '.nnb-mes-map', function (e) {
-        e.stopPropagation();
-        showMapPopup();
-    });
     $(document).on('click', '.nnb-mes-gacha', function (e) {
         e.stopPropagation();
         startGacha();
-    });
-    $(document).on('click', '.nnb-mes-customer', function (e) {
-        e.stopPropagation();
-        nextShopCustomer();
     });
     try {
         const chatEl = document.getElementById('chat');
@@ -26148,7 +23022,6 @@ jQuery(async () => {
     $('#nnb_img_prompt_preset').prop('checked', nnbImgPromptWantsPreset()).on('change', function () { settings().imgPromptUsePreset = $(this).prop('checked'); saveSettings(); });
     $('#nnb_img_prompt_src').on('change.nnbpreset', () => { if (typeof settings().imgPromptUsePreset !== 'boolean') $('#nnb_img_prompt_preset').prop('checked', nnbImgPromptWantsPreset()); });
     bind('nnb_img_ref', 'imageRef', 'checkbox');
-    bind('nnb_accents', 'accents', 'checkbox');
     bind('nnb_action_prompts', 'actionPrompts', 'checkbox');
     $('#nnb_action_prompts').on('change', () => {
         $('#nnb_book_action_prompts').prop('checked', !!settings().actionPrompts);
@@ -26429,14 +23302,6 @@ jQuery(async () => {
         updateInjection();
         renderPanel();
     });
-    $('#nnb_spicy_friction_on').on('change', function () {
-        const st = store();
-        if (!st) return;
-        st.direction.spicyFriction = $(this).prop('checked');
-        saveDirectionSoon();
-        updateInjection();
-        renderPanel();
-    });
     $('#nnb_lines').on('input', function () {
         const st = store();
         if (!st) return;
@@ -26444,28 +23309,10 @@ jQuery(async () => {
         saveDirectionSoon();
         updateInjection();
     });
-    $('#nnb_map_on').on('change', function () {
-        const st = store();
-        if (!st) return;
-        st.direction.map = $(this).prop('checked');
-        placeMesButtons();
-        saveDirectionSoon();
-        updateInjection();
-        renderPanel();
-    });
     $('#nnb_living_world_on').on('change', function () {
         const st = store();
         if (!st) return;
         st.direction.livingWorld = $(this).prop('checked');
-        saveDirectionSoon();
-        updateInjection();
-        renderPanel();
-    });
-    $('#nnb_shop_mode_on').on('change', function () {
-        const st = store();
-        if (!st) return;
-        st.direction.shopMode = $(this).prop('checked');
-        placeMesButtons();
         saveDirectionSoon();
         updateInjection();
         renderPanel();
@@ -26492,7 +23339,6 @@ jQuery(async () => {
     $('#nnb_think_now').on('click', () => think(true));
     $('#nnb_stop_all').on('click', () => nnbStopAll());
     $('#nnb_compress_now').on('click', () => nnbCompressNotebook());
-    $('#nnb_world_now, #nnb_create_world_btn, #nnb_open_world').on('click', () => { closeBook(); openWorldOverviewOrCreator(); });
     addMenuItems();
     placeFfButton();
     $('#nnb_add').on('click', async () => {
