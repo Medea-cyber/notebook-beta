@@ -3187,11 +3187,41 @@ function nnbDripAfterReply(st) {
     d.sinceThink = true; // размышление проверит, сбылась ли задумка (DONE)
 }
 
+// Режим «🎨 Только картинки»: Блокнот не размышляет в фоне и не пишет в ролевую ничего, кроме текущего наряда;
+// остаются рисование сцен и манхвы, герои (внешность), гардероб, альбом и настройки. Галочки модулей при этом не трогаются
+const NNB_IMAGES_ONLY_TABS = ['plot', 'heroes', 'ward', 'album', 'cfg'];
+function nnbImagesOnly() {
+    return settings().nnbMode === 'images';
+}
+function nnbSetMode(mode) {
+    settings().nnbMode = mode === 'images' ? 'images' : 'full';
+    saveSettings();
+    updateInjection();
+    try { renderPanel(); } catch (e) { /* ignore */ }
+    try { nnbApplyModeUi(); } catch (e) { /* ignore */ }
+    try { $('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-actions-btn').remove(); $('.mes').removeAttr('data-nnb-last-sig'); placeMesButtons(); } catch (e) { /* ignore */ }
+    toastr.info(nnbImagesOnly() ? '🎨 Только картинки: Блокнот рисует и помнит гардероб, сюжетные функции выключены' : '📖 Расширенный режим: все модули по вашим галочкам', 'Блокнот рассказчика');
+}
+function nnbApplyModeUi() {
+    const img = nnbImagesOnly();
+    $('#nnb_book .nnb-mode-btn').each(function () { $(this).toggleClass('nnb-btn-primary', $(this).data('mode') === (img ? 'images' : 'full')); });
+    $('#nnb_think_now, #nnb_compress_now, #nnb_migrate_now').toggle(!img);
+    $('#nnb_modules_list').toggle(!img);
+    $('#nnb_modules_images_note').toggle(img);
+    bookTabs();
+}
 function updateInjection() {
     try { const stW = store(); if (stW && settings().enabled) nnbAutoRetireStaleOutfit(stW); } catch (e) { /* ignore */ }
     const c = ctx();
     const s = settings();
     const st = store();
+    if (s.enabled && st && nnbImagesOnly()) {
+        // в ролевую — только текущий наряд, чтобы текст и картинки совпадали
+        c.setExtensionPrompt(INJECT_STATIC_KEY, '', POS_IN_CHAT, 0);
+        c.setExtensionPrompt(ACTION_INJECT_KEY, '', POS_IN_CHAT, 0);
+        c.setExtensionPrompt(INJECT_KEY, st.direction?.wardrobe ? wardrobeInjection(st) : '', POS_IN_CHAT, Number(s.depth) || 0, false, Number(s.role) || 0);
+        return;
+    }
     const showNotes = st?.direction?.notes === true && st.notes.length;
     let dripLine = '';
     try { dripLine = st ? nnbDripInjection(st) : ''; } catch (e) { dripLine = ''; }
@@ -16660,7 +16690,7 @@ async function onMessageReceived() {
 }
 
 function onMessageReceivedThink() {
-    try { const stD = store(); if (stD) nnbDripAfterReply(stD); } catch (e) { /* ignore */ }
+    try { const stD = store(); if (stD && !nnbImagesOnly()) nnbDripAfterReply(stD); } catch (e) { /* ignore */ }
     try { const stH = store(); if (stH && nnbSyncFromHeaders(stH)) ctx().saveMetadata(); } catch (e) { /* ignore */ }
     updateInjection();
     renderPanel();
@@ -16669,7 +16699,7 @@ function onMessageReceivedThink() {
     if (!s.enabled || !st || busy) return;
     const len = ctx().chat.length;
     if (st.lastThinkAt > len) st.lastThinkAt = len; // сообщения удаляли
-    if (s.autoThink !== false && len - st.lastThinkAt >= (Number(s.interval) || 12)) {
+    if (s.autoThink !== false && !nnbImagesOnly() && len - st.lastThinkAt >= (Number(s.interval) || 12)) {
         setTimeout(() => think(false), 800);
     }
 }
@@ -17945,6 +17975,10 @@ const BOOK_HTML = `
     <div class="menu_button nnb-book-think" id="nnb_stop_all" title="⏹ Остановить все генерации блокнота (размышление, картинки, комиксы, саммари)"><i class="fa-solid fa-stop"></i></div>
     <div class="menu_button nnb-book-close" title="Закрыть"><i class="fa-solid fa-xmark"></i></div>
   </div>
+  <div class="nnb-mode-row" style="display:flex; gap:6px; margin:4px 0 2px 0;">
+    <div class="menu_button nnb-mode-btn" data-mode="full" style="flex:1; margin:0; padding:4px 8px; font-size:0.82em; text-align:center;" title="Все функции Блокнота по вашим галочкам: размышление, хроника, герои, время, гардероб, картинки">📖 Расширенный</div>
+    <div class="menu_button nnb-mode-btn" data-mode="images" style="flex:1; margin:0; padding:4px 8px; font-size:0.82em; text-align:center;" title="Только рисование сцен и манхвы: Блокнот не размышляет в фоне и не пишет в ролевую ничего, кроме текущего наряда. Гардероб и внешность героев учитываются">🎨 Только картинки</div>
+  </div>
   <div class="nnb-tabs">${BOOK_TABS.map(t => `<div class="nnb-tab" data-tab="${t.id}">${t.icon} ${t.title}</div>`).join('')}</div>
   <div class="nnb-book-body">
     <div class="nnb-pane" data-pane="plot">
@@ -17954,6 +17988,7 @@ const BOOK_HTML = `
       <details class="nnb-direction" id="nnb_modules_box" open>
         <summary><b>🧩 Модули — что блокнот делает и что отправляет в ролевую</b></summary>
         <small>Каждый модуль включается и выключается здесь. Галочки «этого чата» хранятся в чате, остальные — общие.</small>
+        <div id="nnb_modules_images_note" style="display:none; margin-top:6px; font-size:0.86em; opacity:0.85;">Включён режим «🎨 Только картинки»: сюжетные модули не работают. Галочки сохранены и вернутся в режиме «📖 Расширенный».</div>
         <div id="nnb_modules_list" style="margin-top:6px;"></div>
       </details>
       <div class="nnb-direction">
@@ -18081,9 +18116,11 @@ const BOOK_HTML = `
 let bookTab = 'plot';
 function bookTabs() {
     const d = store()?.direction || {};
-    for (const t of BOOK_TABS) $(`#nnb_book .nnb-tab[data-tab="${t.id}"]`).toggle(!t.need || !!t.need(d));
+    const img = nnbImagesOnly();
+    const visible = t => (!t.need || !!t.need(d)) && (!img || NNB_IMAGES_ONLY_TABS.includes(t.id));
+    for (const t of BOOK_TABS) $(`#nnb_book .nnb-tab[data-tab="${t.id}"]`).toggle(visible(t));
     const cur = BOOK_TABS.find(t => t.id === bookTab);
-    if (cur?.need && !cur.need(d)) bookTab = 'plot';
+    if (cur && !visible(cur)) bookTab = img ? 'ward' : 'plot';
     $('#nnb_book .nnb-tab').each(function () { $(this).toggleClass('active', $(this).data('tab') === bookTab); });
     $('#nnb_book .nnb-pane').each(function () { $(this).toggle($(this).data('pane') === bookTab); });
 }
@@ -18097,7 +18134,7 @@ function openBook(tab) {
     fillImageSources();
     safeRender('направление', renderDirection, true);
     safeRender('блокнот', renderPanel, true);
-    bookTabs();
+    nnbApplyModeUi();
     $('#nnb_book .nnb-book-body').scrollTop(0);
 }
 // цвет темы бывает полупрозрачным — для окна блокнота берём его без прозрачности
@@ -18125,6 +18162,7 @@ function bindBook() {
     $('#nnb_book .nnb-book-close').off('click').on('click', closeBook);
     $('#nnb_turbo_now').off('click').on('click', () => openChatTurboSettingsPopup());
     $('#nnb_migrate_now').off('click').on('click', () => openChatMigrationModal());
+    $('#nnb_book').off('click', '.nnb-mode-btn').on('click', '.nnb-mode-btn', function () { nnbSetMode(String($(this).data('mode'))); });
     $('#nnb_book').off('click', '.nnb-tab').on('click', '.nnb-tab', function () {
         bookTab = String($(this).data('tab'));
         bookTabs();
@@ -22336,13 +22374,13 @@ function placeMesButtons() {
             }
         });
         const lastMes = mes.last();
-        const lastButtonsSig = `${lastMes.attr('mesid')}|${!!gachaOn(st)}|${!!st.direction.wardrobe}|${!!settings().actionPrompts}`;
+        const lastButtonsSig = `${lastMes.attr('mesid')}|${!!gachaOn(st)}|${!!st.direction.wardrobe}|${!!settings().actionPrompts}|${nnbImagesOnly()}`;
         if (lastMes.length && (lastMes.attr('data-nnb-last-sig') !== lastButtonsSig || !lastMes.find('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-actions-btn').length)) {
             $('.nnb-mes-ward, .nnb-mes-gacha, .nnb-mes-actions-btn').remove();
             const lastBox = lastMes.find('.mes_buttons').first();
-            if (lastBox.length && gachaOn(st)) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-gacha fa-solid fa-dice interactable" title="Находки: испытать удачу" tabindex="0"></div>');
+            if (lastBox.length && gachaOn(st) && !nnbImagesOnly()) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-gacha fa-solid fa-dice interactable" title="Находки: испытать удачу" tabindex="0"></div>');
             if (lastBox.length && st.direction.wardrobe) lastBox.prepend('<div class="mes_button nnb-mes-btn nnb-mes-ward fa-solid fa-shirt interactable" title="Гардероб: подобрать образ" tabindex="0"></div>');
-            if (lastBox.length && settings().actionPrompts && !lastMes.hasClass('is_user')) {
+            if (lastBox.length && settings().actionPrompts && !nnbImagesOnly() && !lastMes.hasClass('is_user')) {
                 const actBtn = $('<div class="mes_button nnb-mes-btn nnb-mes-actions-btn fa-solid fa-lightbulb interactable" title="💡 Подсказать варианты действий" tabindex="0"></div>');
                 actBtn.on('click', function(e) {
                     e.stopPropagation();
@@ -22931,7 +22969,7 @@ function openMoreActionsPopup() {
         ['fa-suitcase-rolling', 'Переезд в новый чат', () => openChatMigrationModal()],
         ['fa-bolt', 'Ускорение Таверны (турбо)', () => openChatTurboSettingsPopup()],
         ['fa-chart-column', 'Статистика: боты, сообщения, токены', () => openUsageStatsModal()],
-    ].filter(Boolean);
+    ].filter(Boolean).filter(t => !nnbImagesOnly() || ['Альбом', 'Карточка героини', 'Ускорение Таверны (турбо)', 'Статистика: боты, сообщения, токены'].includes(t[1]));
     const el = $('<div class="nnb-pop"><h3>Блокнот: ещё</h3><div class="nnb-more-grid"></div></div>');
     const grid = el.find('.nnb-more-grid');
     tiles.forEach(([icon, text, fn]) => {
