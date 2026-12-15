@@ -10620,6 +10620,12 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
         const who = new Set();
         sents.forEach((t, i) => {
             if (!NNB_CLOTHES_CHANGE_RU_RE.test(t)) return;
+            // «Аня стягивает с него кардиган»: раздевают его, а не названную Аню
+            const obj = nnbRuNorm(t).match(/(?:^|[^а-я])(?:с|со|на)\s+(него|нее)(?![а-я])/);
+            if (obj) {
+                const cand = reg.filter(h => h.gender === (obj[1] === 'него' ? 'boy' : 'girl'));
+                if (cand.length === 1) { who.add(cand[0].name); return; }
+            }
             let hs = reg.filter(h => named(h, t));
             if (!hs.length && i > 0) hs = reg.filter(h => named(h, sents[i - 1]));
             hs.forEach(h => who.add(h.name));
@@ -10830,6 +10836,18 @@ function nnbAdjustCharInteraction(caps, basePrompt) {
     const pd = nnbPoseDetailAdds(out.caps, nnbPoseTextCtx);
     pd.adds.forEach((a, i) => { if (a.length) out.caps[i] += `, ${a.join(', ')}`; });
     out.notes.push(...pd.notes);
+    // 1в) откровенный кадр пары (hetero): каждому запрет на чужую анатомию — иначе NovelAI их путает (проверено 15.12 на POV).
+    // Только если в сцене нет футанари/трапа и т. п.: там это и есть задумка
+    {
+        const allP = `${basePrompt || ''}, ${out.caps.join(', ')}`;
+        const bi = out.caps.findIndex(isBoy), gi = out.caps.findIndex(isGirl);
+        if (bi >= 0 && gi >= 0 && /\bhetero\b/i.test(allP) && /\b(?:sex|penis|pussy|vaginal|penetration|fellatio|cunnilingus|handjob|paizuri)\b/i.test(allP)
+            && !/\b(?:futanari|futa|newhalf|trap|otoko no ko|dickgirl|intersex|strap-on|pegging)\b/i.test(allP)) {
+            out.negs[bi].push('pussy, female genitalia');
+            out.negs[gi].push('penis, testicles');
+            out.notes.push('откровенный кадр пары: каждому запрет на чужую анатомию');
+        }
+    }
     // 2) контакт — без точек «слева/справа»
     if (NNB_CONTACT_RE.test(`${basePrompt || ''}, ${out.caps.join(', ')}`)) { out.useCoords = false; out.notes.push('контакт: без точек'); }
     // 3) женская одежда на парне: crossdressing ему, эта одежда — в негатив девушке
@@ -10964,6 +10982,20 @@ function nnbSoftenWriterRequest(req) {
     return out;
 }
 // ответ модели: кадр [INTIMATE N] → [EXPLICIT] с тегами из словаря; если модель кадр не отметила, а акт на странице есть — отмечаем сами
+// пара в откровенном кадре: без «1girl, 1boy» Блокнот не находит героев и не даёт им приметы (хвост, кожа) — выходят безымянные тела
+function nnbIntimatePairCount(tags) { return /^\s*hetero\b/i.test(String(tags || '')) ? '1girl, 1boy, ' : ''; }
+// чья шея/запястья в крупном плане: «застёгивает на его шее» — его. Без этого NovelAI рисует шею тому, чьи руки в кадре
+function nnbDetailOwnerGender(frame, text) {
+    const f = String(frame || '');
+    if (/\b(?:[1-6](?:girl|boy)s?|no humans|other)\b/i.test(f)) return '';
+    if (!/\b(?:neck|collar|collarbone|throat|choker|wrists?|nape)\b/i.test(f)) return '';
+    for (const sent of String(text || '').split(/(?<=[.!?…])\s+|\n+/)) {
+        const t = nnbRuNorm(sent);
+        const m = t.match(/(?<![а-я])(его|ее)\s+(?:[а-я]+\s+){0,2}(?:шее|шею|шеи|ключиц|горл|запяст|затыл)|(?:шее|шею|шеи|запясть[а-я]*|ключиц[а-я]*)\s+(его|ее)(?![а-я])/);
+        if (m && /(ошейник|чокер|шее|шею|ключиц|горл|запяст|затыл)/.test(t)) return (m[1] || m[2]) === 'его' ? 'boy' : 'girl';
+    }
+    return '';
+}
 function nnbIntimateFramesToExplicit(raw, pageText) {
     const txt = String(raw || '');
     if (settings().nsfwSoftWriter === false) return txt;
@@ -10978,7 +11010,7 @@ function nnbIntimateFramesToExplicit(raw, pageText) {
         const info = (num && nnbIntimateMarks.get(Number(num))) || fallback();
         hit++;
         if (!info || !info.tags) return '[REACTION] ';
-        return `[EXPLICIT] nsfw, explicit, ${info.tags}, `;
+        return `[EXPLICIT] nsfw, explicit, ${nnbIntimatePairCount(info.tags)}${info.tags}, `;
     });
     if (hit) { logImageDiag(`🛡 Откровенный кадр собран по словарю (${hit})`, out.split('\n').filter(l => /\[EXPLICIT\]/.test(l)).join(' | ').slice(0, 500)); return out; }
     if (/\[EXPLICIT\]/i.test(out) || !nnbRuIsExplicit(pageNorm)) return out;
@@ -10989,7 +11021,7 @@ function nnbIntimateFramesToExplicit(raw, pageText) {
     let idx = lines.findIndex(l => isPanel(l) && /\[REACTION\]/i.test(l));
     if (idx < 0) { const ps = lines.map((l, i) => (isPanel(l) ? i : -1)).filter(i => i >= 0); idx = ps.length >= 2 ? ps[ps.length - 1] : -1; }
     if (idx < 0) return out;
-    lines[idx] = lines[idx].replace(/^([\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d+\s*[:：.)—–-]?\s*)(?:\[(?:REACTION|DETAIL|HANDS|OBJECT)\]\s*)?/i, `$1[EXPLICIT] nsfw, explicit, ${info.tags}, `);
+    lines[idx] = lines[idx].replace(/^([\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d+\s*[:：.)—–-]?\s*)(?:\[(?:REACTION|DETAIL|HANDS|OBJECT)\]\s*)?/i, `$1[EXPLICIT] nsfw, explicit, ${nnbIntimatePairCount(info.tags)}${info.tags}, `);
     logImageDiag('🛡 Модель не отметила интимный кадр — отмечен сам по словарю', lines[idx].slice(0, 300));
     return lines.join('\n');
 }
@@ -11004,7 +11036,7 @@ function nnbIntimateSceneToExplicit(raw, postText) {
     const withAct = sents.map(x => nnbIntimateTagsFor(x, postNorm)).filter(x => x.act);
     const info = withAct.find(x => x.act === 'sex') || withAct[0] || null;
     if (!info || !info.tags) return txt;
-    const add = `nsfw, explicit, ${info.tags}, `;
+    const add = `nsfw, explicit, ${/\b[1-6](?:girl|boy)s?\b/i.test(txt) ? '' : nnbIntimatePairCount(info.tags)}${info.tags}, `;
     const lines = txt.split('\n');
     let idx = lines.findIndex(l => /^[\s>*_#-]*SCENE\s*[:：]/i.test(l));
     if (idx >= 0) lines[idx] = lines[idx].replace(/^([\s>*_#-]*SCENE\s*[:：]\s*)/i, `$1${add}`);
@@ -11305,6 +11337,8 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     if ((headless || (oralGiver && /\bexplicit\b/i.test(d) && /\bclose-up\b/i.test(d))) && nnbIsNsfwActPrompt(d)) {
         const low = d.toLowerCase();
         const oralCaps = [];
+        // кто сверху (cowgirl / girl on top): её волосы видны в кадре — цвет волос даём ей, иначе NovelAI берёт чужой
+        const topG = /\b(?:cowgirl position|girl on top|reverse cowgirl)\b/i.test(d) ? 'girl' : /\b(?:boy on top|missionary|mating press)\b/i.test(d) ? 'boy' : '';
         const add = [];
         const who = [];
         const used = new Set();
@@ -11320,9 +11354,9 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
                 // каждому герою свой короткий слот: иначе NovelAI смешивает приметы двоих (зелёная кожа болотницы и загар Юрия
                 // дали обычную светлую кожу; у Марен стали чёрные волосы Брамма). Без головы — только тело; в оральном — ещё волосы и уши
                 const capT = [`1${g}`, ...(h.ident || []).filter(t => ((oralGiver && (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears)\b/i.test(t)))
-                        || /\b(tail|skin|tattoos?|webbed|scales?|scaly|fur|muscular|slender|curvy|abs|freckles|body hair)\b/i.test(t))
+                        || (g === topG && NNB_LOCK_HAIR_COLOR_RE.test(t) && /\bhair\b/i.test(t)) || /\b(tail|skin|tattoos?|webbed|scales?|scaly|fur|muscular|slender|curvy|abs|freckles|body hair|hourglass figure|wide hips|thick thighs|petite|plump|chubby)\b/i.test(t))
                     && !/\b(eyes?|eyebrows?|eyelashes|face|facial|lips|cheeks?|nose|head|temple|forehead|scalp|nape|neck|throat|collarbone|chest|shoulders?|back|hands?|forearms?|arms?|fingers?|wrists?|covering|covered)\b/i.test(t)
-                    && (oralGiver || !/\b(hair|ears?)\b/i.test(t)))];
+                    && (oralGiver || (g === topG && /\bhair\b/i.test(t) && !/\bears?\b/i.test(t)) || !/\b(hair|ears?)\b/i.test(t)))];
                 oralCaps.push(capT.join(', '));
             }
             (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|cheeks?|nose|lips|head|temple|forehead|scalp|nape|collarbone|neck|throat|chest|shoulders?|back|covering|covered|hands?|forearms?|arms?|fingers?|wrists?|knuckles?|palms?)\b/i.test(t)))
@@ -12035,7 +12069,7 @@ function injectCardBodyFeatures(rawPromptStr, st, cast, sceneText) {
     const segs = out.split(/(\s*\|\|\s*)/);
     for (let i = 0; i < segs.length; i += 2) {
         let seg = segs[i];
-        if (!seg || /\b(?:no humans|head out of frame|hand focus|object focus)\b/i.test(seg)) continue;
+        if (!seg || /\b(?:no humans|head out of frame|hand focus|object focus|explicit)\b|\[EXPLICIT\]/i.test(seg)) continue;
         for (const g of ['boy', 'girl']) {
             if (pp[g].length !== 1 || !pp[g][0].feats.length) continue; // в сцене двое одного пола — не гадаем, чьи уши
             const gTok = g === 'boy' ? '1boy' : '1girl';
@@ -13444,6 +13478,13 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                             parsedPanel.charCaptions = [];
                             logImageDiag(`Кадр ${fIdx + 1}: у модели один слот героя — вливаю его в описание кадра, чтобы внешность не потерялась`);
                         } else if (capsNow.length !== (parsedPanel.charCaptions || []).length) parsedPanel.charCaptions = capsNow;
+                    }
+                    {
+                        const og = !(parsedPanel.charCaptions || []).length ? nnbDetailOwnerGender(rawFrameDesc, comicOpts?.chunkText || '') : '';
+                        if (og && (pageCastReg || []).some(h => h.gender === og)) {
+                            rawFrameDesc = `1${og}, ${String(rawFrameDesc).replace(/\bhand focus\b\s*,?\s*/i, '')}`;
+                            logImageDiag(`🔎 Кадр ${fIdx + 1}: крупный план шеи/запястий — по тексту это ${og === 'boy' ? 'он' : 'она'}, добавлен 1${og}`);
+                        }
                     }
                     const enforced = settings().appearanceGuard !== false
                         ? nnbEnforcePageCastOnFrame(rawFrameDesc, parsedPanel.charCaptions, pageCastReg, panelSpeakers, st, !pageClothesChange)
@@ -24552,3 +24593,4 @@ jQuery(async () => {
     renderWelcomeUsageWidgetSoon();
     scheduleAutoChatImageOptimization();
 });
+
