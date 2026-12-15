@@ -9445,8 +9445,9 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
                 'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
                 ...nnbPanelFormatLines(comicOpts, [
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
-                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only; if this part of the post describes the sex act itself, PANEL2 MUST be [EXPLICIT], not hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
+                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only, see the 18+ RULE below; never replace the act with hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
+                '18+ RULE: if this passage describes the sex act itself, exactly ONE frame of the page — whichever frame matches that moment (PANEL1, PANEL2, PANEL3 or PANEL4) — must start with [EXPLICIT] and follow the [EXPLICIT] description above (genitals in frame, head out of frame, no || CHAR slots); the other frames show faces, undressing or embraces as usual.',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
                 ]),
             ]
@@ -10001,7 +10002,7 @@ function nnbNsfwExplicitCloseup(rawPrompt) {
     const boy = hasBoy || add.includes('1boy');
     const girl = hasGirl || add.includes('1girl');
     if (boy && girl && !/\bhetero\b/.test(low)) add.push('hetero');
-    const framing = ['close-up'];
+    const framing = ['close-up', 'uncensored']; // без «uncensored» NovelAI прячет или размывает гениталии
     if (!oral) framing.push('lower body', 'head out of frame');
     const body = p.replace(/\b(?:nsfw|explicit)\b\s*,?/gi, '');
     const have = new Set(body.split(/\s*,\s*/).map(x => x.trim().toLowerCase()));
@@ -10490,6 +10491,12 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
             }
             for (const [sig, it] of last) if (it.remove && !offNow.some(o => o.en.split(' ').pop() === sig)) offNow.push({ ...it, earlier: true });
         } catch (e) { /* ignore */ }
+        // Остальные герои, снявшие верх на этой странице («стянул через голову рубаху»): в их кадрах без одежды сверху —
+        // «без рубашки», иначе NovelAI сам надевает рубашку
+        for (const it of nnbPostClothes(pageTxt, nnbAllHeroNames(st), st).filter(x => x.remove && x.hero && !x.inSpeech && ['top', 'outer', 'dress'].includes(x.cat))) {
+            const h = reg.find(x => !nnbIsHeroineName(x.name) && String(x.name).toLowerCase() === String(it.hero).toLowerCase());
+            if (h && it.cat !== 'outer') h.toplessOnPage = true;
+        }
         for (const it of offNow) {
             const h = reg.find(x => nnbIsHeroineName(x.name) && nnbIsHeroineName(it.hero));
             if (!h) continue;
@@ -10776,6 +10783,15 @@ function nnbFramePeople(desc) {
     return out;
 }
 // Главная функция: приводит кадр к составу страницы. Возвращает { desc, caps }
+// Герой снял верх на этой странице, а в кадре одежды сверху нет — пишем это явно
+function nnbToplessIfRemoved(text, h) {
+    const t = String(text || '');
+    if (!h?.toplessOnPage || /\b(head out of frame|hand focus|no humans)\b/i.test(t)) return t;
+    const toks = t.split(/\s*,\s*/);
+    if (toks.some(x => ['top', 'dress', 'outer'].includes(nnbClothCat(x)) && !/\b(open|unbuttoned|removed|off)\b/i.test(x))) return t;
+    if (/\b(topless|shirtless|bare chest|bare torso|nude|naked)\b/i.test(t)) return t;
+    return `${t.replace(/[\s,]+$/, '')}, topless, bare chest`;
+}
 // Убирает из текста кадра вещи, которые герой снял (h.removed: [{cat, sig}])
 function nnbDropRemovedClothes(text, removed) {
     if (!Array.isArray(removed) || !removed.length) return String(text || '');
@@ -10798,6 +10814,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (h) used.add(h);
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
             if (h && !(h.outfit && lockClothes)) out = nnbDropRemovedClothes(out, h.removed);
+            if (h) out = nnbToplessIfRemoved(out, h);
             if (h && h.outfit && lockClothes) {
                 out = nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(out)) out = nnbWeightOutfitAgainstCanon(out, h.outfit);
@@ -10820,7 +10837,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (!h) continue;
             used.add(h);
             who.push(h.name);
-            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips)\b/i.test(t)))
+            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips|collarbone|neck|chest|shoulders?|back)\b/i.test(t)))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
         if (add.length) {
@@ -10859,6 +10876,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
                 d = nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(d)) d = nnbWeightOutfitAgainstCanon(d, h.outfit);
             } else d = nnbDropRemovedClothes(d, h.removed); // одежду не держим (раздевается по тексту), но снятое раньше не возвращаем
+            d = nnbToplessIfRemoved(d, h);
             if (d !== before) logImageDiag(`🧬 Кадр с одним героем → «${h.name}»: внешность и одежда сверены`, d.slice(-220));
         }
         return { desc: d, caps: slots };
@@ -11884,7 +11902,7 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const neckAntiDecapNeg = isNeckMacro ? 'headless, decapitated, severed head, severed neck, gore, guro, grotesque, meat, flesh cross-section, eye on neck, face on neck, disembodied, body horror' : '';
         const macroNoStrangersNeg = isHandDetail ? (/\b(hand focus|hands focus|head out of frame)\b/i.test(cleanDesc) && !/\b(lips|mouth|eyes?|face|ear|neck)\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, looking at viewer, ' : '') + 'disembodied limb, floating hand, floating arm, severed hand, multiple girls, multiple boys, crowd, background people, extra person' : '';
         const isExplicitClose = nnbIsNsfwActPrompt(cleanDesc);
-        const explicitAntiHorrorNeg = isExplicitClose ? ((/\bhead out of frame\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, ' : '') + 'disembodied penis, floating penis, extra penis, multiple penises, penis on female, deformed genitals, malformed genitals, extra legs, extra arms, fused bodies, merged bodies, mutated, body horror, guro, bad anatomy') : '';
+        const explicitAntiHorrorNeg = isExplicitClose ? ((/\bhead out of frame\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, ' : '') + 'censored, mosaic censoring, bar censor, blur censor, convenient censoring, disembodied penis, floating penis, extra penis, multiple penises, penis on female, deformed genitals, malformed genitals, extra legs, extra arms, fused bodies, merged bodies, mutated, body horror, guro, bad anatomy') : '';
         const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, explicitAntiHorrorNeg, isExplicitClose ? '' : handAntiMutantNeg, isExplicitClose ? '' : macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
         return { ...(baseRefs || {}), images: [], charCaptions: [], extraNeg: mergedNeg, note: '' };
     }
