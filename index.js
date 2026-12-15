@@ -11947,6 +11947,7 @@ let sceneDrawing = false;
 // pages: [{ text, index, total }]. Возвращает массив (по страницам) { raw, layoutId } или null для страниц, которых нет в ответе
 // Ответ модели с размышлениями (Gemini, GLM, DeepSeek) может оборваться по лимиту длины посреди кадра
 // («PANEL3: 1boy, solo»). Такой кадр уходит в NovelAI без героя, и рисуется незнакомец. Считаем только полные кадры
+const NNB_QUOTE_LINE_RE = /^[ \t>*_#-]*QUOTE\s*\d*\s*[:：—–-]/im;
 function nnbCompletePanelCount(text) {
     const lines = answerLines(String(text || ''));
     const nums = new Set();
@@ -11990,8 +11991,11 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
         const idx = Number(parts[k]) - 1;
         const body = String(parts[k + 1] || '').trim();
         const panels = nnbCompletePanelCount(body);
-        if (idx >= 0 && idx < n && !out[idx] && panels >= framesN) out[idx] = { raw: body, layoutId: layouts[idx] };
-        else if (idx >= 0 && idx < n && !out[idx]) logImageDiag(`📚 Страница ${idx + 1} в общем ответе неполная (полных кадров ${panels} из ${framesN}, ответ оборвался) — раскадрую её отдельно`);
+        // страница без строк реплик — тоже оборвана (если реплики нужны): её раскадруем отдельно
+        const quotesOk = baseOpts?.linesMode === 'off' || NNB_QUOTE_LINE_RE.test(body);
+        if (idx >= 0 && idx < n && !out[idx] && panels >= framesN && !quotesOk) logImageDiag(`📚 Страница ${idx + 1} в общем ответе без реплик (ответ оборвался) — раскадрую её отдельно`);
+        if (idx >= 0 && idx < n && !out[idx] && panels >= framesN && quotesOk) out[idx] = { raw: body, layoutId: layouts[idx] };
+        else if (idx >= 0 && idx < n && !out[idx] && panels < framesN) logImageDiag(`📚 Страница ${idx + 1} в общем ответе неполная (полных кадров ${panels} из ${framesN}, ответ оборвался) — раскадрую её отдельно`);
     }
     const okN = out.filter(Boolean).length;
     logImageDiag(okN === n
@@ -12108,6 +12112,12 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const wantPanels = (isComicMode && comicOpts.stripMode && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) ? (Number(comicOpts.framesPerPage) === 4 ? 4 : 3) : 0;
                 const gotPanels = wantPanels ? nnbCompletePanelCount(raw) : 0;
                 lastWasCut = !lastWasEmpty && wantPanels > 0 && gotPanels >= 1 && gotPanels < wantPanels;
+                // кадры все, а строк реплик нет — ответ оборвался на кадрах (облачка тогда собирались бы наугад из текста поста)
+                const wantQuotes = wantPanels > 0 && comicOpts?.linesMode !== 'off';
+                if (!lastWasEmpty && !lastWasCut && wantQuotes && gotPanels >= wantPanels && !NNB_QUOTE_LINE_RE.test(String(raw || ''))) {
+                    lastWasCut = true;
+                    logImageDiag('🔁 В ответе модели промптов есть кадры, но нет строк реплик (QUOTE) — ответ оборвался, запрашиваю заново с бо́льшим лимитом');
+                }
                 if (lastWasCut && attempt < 3 && !nnbStopActive()) {
                     logImageDiag(`🔁 Ответ модели промптов оборвался: полных кадров ${gotPanels} из ${wantPanels} (размышление съело лимит длины) — запрашиваю заново с бо́льшим лимитом (попытка ${attempt + 1}/3)`, String(raw).slice(-300));
                     continue;
