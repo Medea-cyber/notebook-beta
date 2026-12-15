@@ -10340,6 +10340,7 @@ function nnbNaiFixLookTags(text) {
 }
 // Слова о месте действия: по ним кадры одной страницы держат общий фон
 const NNB_SETTING_RE = /\b(swamp|marsh|bog|peat|wetland|forest|woods|jungle|river|riverbank|stream|creek|lake|pond|beach|sea|ocean|shore|coast|city|street|alley|village|town|castle|palace|throne room|tavern|inn|bedroom|room|kitchen|bathroom|bathhouse|cave|dungeon|mountains?|cliff|desert|field|meadow|garden|campsite|camp|ruins|temple|church|ship|library|office|classroom|indoors|reeds|cattails|willow|cathedral|market|harbor|harbour|snow|tundra|battlefield|courtyard|hall|corridor|cellar|attic|tent)\b/i;
+const NNB_BIOME_RE = /\b(swamp|marsh|bog|wetland|forest|woods|jungle|desert|snow|tundra|city|street|village|town|castle|palace|cave|dungeon|sea|ocean|beach|mountains?|tent|camp|campsite|indoors|room|bedroom|tavern|inn)\b/i;
 function nnbSettingTokens(text) {
     return String(text || '').split(/\s*,\s*/).map(t => t.trim())
         .filter(t => t && t.split(/\s+/).length <= 5 && NNB_SETTING_RE.test(t) && !/\b(1girl|1boy|hair|eyes|tattoo|skin)\b/i.test(t) && !/\b(?!(?:building|clearing|ceiling|landing|evening|morning)\b)[a-z]+ing\b/i.test(t)); // действия («stepping into stream») — не место
@@ -10870,23 +10871,27 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (!h) continue;
             used.add(h);
             who.push(h.name);
-            if (oralGiver) {
-                // оральный: оба героя видны частично — каждому свой слот (волосы, уши, хвост, кожа), иначе волосы одного
-                // NovelAI отдаёт обоим (у Марен стали чёрные волосы Брамма)
-                const capT = [`1${g}`, ...(h.ident || []).filter(t => (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears|tail|skin|tattoos?|webbed|scales?|scaly|fur)\b/i.test(t))
-                    && !/\b(eyes?|eyebrows?|eyelashes|face|facial|lips|cheeks?|head|temple|forehead|neck|chest|hands?|forearms?|arms?|fingers?|covering|covered)\b/i.test(t))];
+            {
+                // каждому герою свой короткий слот: иначе NovelAI смешивает приметы двоих (зелёная кожа болотницы и загар Юрия
+                // дали обычную светлую кожу; у Марен стали чёрные волосы Брамма). Без головы — только тело; в оральном — ещё волосы и уши
+                const capT = [`1${g}`, ...(h.ident || []).filter(t => ((oralGiver && (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears)\b/i.test(t)))
+                        || /\b(tail|skin|tattoos?|webbed|scales?|scaly|fur|muscular|slender|curvy|abs|freckles|body hair)\b/i.test(t))
+                    && !/\b(eyes?|eyebrows?|eyelashes|face|facial|lips|cheeks?|nose|head|temple|forehead|scalp|nape|neck|throat|collarbone|chest|shoulders?|back|hands?|forearms?|arms?|fingers?|wrists?|covering|covered)\b/i.test(t)
+                    && (oralGiver || !/\b(hair|ears?)\b/i.test(t)))];
                 oralCaps.push(capT.join(', '));
-                continue;
             }
             (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|cheeks?|nose|lips|head|temple|forehead|scalp|nape|collarbone|neck|throat|chest|shoulders?|back|covering|covered|hands?|forearms?|arms?|fingers?|wrists?|knuckles?|palms?)\b/i.test(t)))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
-        if (add.length) {
+        if (add.length && oralCaps.length !== 2) {
             d = d.replace(/\s*$/, '') + ', ' + add.join(', ');
             logImageDiag(`🔞 Откровенный крупный план → ${who.join(' и ')}: дописаны только приметы тела (без лиц)`, add.join(', '));
         }
         if (oralCaps.length === 2) {
-            logImageDiag(`🔞 Оральный крупный план → ${who.join(' и ')}: каждому свой слот (волосы, уши, хвост)`, oralCaps.join(' | '));
+            // приметы двоих уходят в слоты — из общего текста их убираем, чтобы не смешивались
+            const inCaps = new Set(oralCaps.flatMap(c => c.split(/\s*,\s*/).slice(1).map(t => t.toLowerCase())));
+            d = d.split(/\s*,\s*/).filter(t => !inCaps.has(t.trim().toLowerCase())).join(', ');
+            logImageDiag(`🔞 Откровенный крупный план → ${who.join(' и ')}: каждому свой слот (${oralGiver ? 'волосы, уши, ' : ''}тело)`, oralCaps.join(' | '));
             return { desc: d, caps: oralCaps };
         }
         if (oralCaps.length === 1) d = d.replace(/\s*$/, '') + ', ' + oralCaps[0].split(/\s*,\s*/).slice(1).filter(t => !low.includes(t.toLowerCase())).join(', ');
@@ -11950,8 +11955,8 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const isExplicitClose = nnbIsNsfwActPrompt(cleanDesc);
         const explicitAntiHorrorNeg = isExplicitClose ? ((/\bhead out of frame\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, ' : '') + 'censored, mosaic censoring, bar censor, blur censor, convenient censoring, disembodied penis, floating penis, extra penis, multiple penises, penis on female, deformed genitals, malformed genitals, extra legs, extra arms, fused bodies, merged bodies, mutated, body horror, guro, bad anatomy') : '';
         const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, explicitAntiHorrorNeg, isExplicitClose ? '' : handAntiMutantNeg, isExplicitClose ? '' : macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
-        // оральный крупный план: оба героя видны частично — их короткие слоты (волосы, уши, хвост) оставляем
-        const oralSlots = isExplicitClose && /\b(head between thighs|penis in mouth)\b/i.test(cleanDesc) && (frameCharCaps || []).length >= 2 ? frameCharCaps : [];
+        // откровенный крупный план: короткие слоты героев (тело; в оральном ещё волосы и уши) — их собрал enforce, оставляем
+        const oralSlots = isExplicitClose && (frameCharCaps || []).length >= 2 ? frameCharCaps : [];
         return { ...(baseRefs || {}), images: [], charCaptions: oralSlots, extraNeg: mergedNeg, note: '' };
     }
     const hasGirls = /\b([1-6]girls?|female|woman|girl)\b/i.test(cleanDesc);
@@ -12895,8 +12900,12 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 rawFrameDesc = nnbMergeRepeatedCountTags(rawFrameDesc);
                 // Общий фон страницы: место из 1-го кадра дописываем в кадр, где места нет совсем
                 // (иначе «песчаная отмель и рассвет» без слова «болото» NovelAI рисует морским пляжем)
-                if (fIdx === 0) pageSettingTags = nnbSettingTokens(rawFrameDesc).slice(0, 3);
-                else if (pageSettingTags.length && !nnbSettingTokens(rawFrameDesc).length && !/\bno humans\b/i.test(rawFrameDesc)) {
+                if (fIdx === 0) {
+                    const st0 = nnbSettingTokens(rawFrameDesc);
+                    // тип местности (болото, лес) — первым: без него «берег и розовый рассвет» NovelAI рисует морским пляжем
+                    pageSettingTags = [...st0.filter(t => NNB_BIOME_RE.test(t)).slice(0, 2), ...st0.filter(t => !NNB_BIOME_RE.test(t))].slice(0, 3);
+                } else if (pageSettingTags.length && !/\bno humans\b/i.test(rawFrameDesc)
+                    && (!nnbSettingTokens(rawFrameDesc).length || (pageSettingTags.some(t => NNB_BIOME_RE.test(t)) && !NNB_BIOME_RE.test(rawFrameDesc)))) {
                     rawFrameDesc = `${rawFrameDesc.replace(/[\s,]+$/, '')}, ${pageSettingTags.join(', ')}`;
                     logImageDiag(`Кадр ${fIdx + 1}: места действия в кадре нет — дописано место из 1-го кадра`, pageSettingTags.join(', '));
                 }
