@@ -9265,6 +9265,32 @@ function filterForcedCastForChunk(forcedCast, chunkText, fullTargetText) {
     return presentSoFar;
 }
 
+// 👁 POV глазами героини: NovelAI по умолчанию смотрит глазами мужчины (мужские руки, мужское тело снизу) — для героини-женщины ставим female pov,
+// а если по тексту ведёт она (сверху, держит запястья, ошейник) — femdom, girl on top
+function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
+    const h = String(heroineEn || '');
+    const female = /\b(female|woman|girl|1girl)\b/i.test(h) && !/\b(male|man|boy|1boy)\b/i.test(h);
+    if (!female) return { prompt, neg: '', notes: [] };
+    let p = String(prompt || '');
+    const add = [];
+    const notes = [];
+    const hasTag = t => new RegExp(`(^|,)\\s*${t}\\s*(,|$)`, 'i').test(p);
+    if (!/\bpov\b/i.test(p)) add.push('pov');
+    if (!hasTag('female pov')) add.push('female pov');
+    if (nnbCamIsPovHands(camMode) || /\bpov hands\b/i.test(p)) { if (!hasTag('pov hands')) add.push('pov hands'); if (!hasTag('female hands')) add.push('female hands'); }
+    const t = nnbRuNorm(postText);
+    const leads = /(сверху|оседлал|опускается на него|опустилась на него|села на него|садится на него|садится сверху|прижима[а-я]*\s+его\s+запяст|держит\s+его\s+(?:тонкие\s+)?запяст|прижимая\s+его|ошейник\s+на\s+его|на\s+его\s+шее\s+[а-я\s]*ошейник|толкает\s+его\s+на)/.test(t);
+    const sexy = /\b(sex|hetero|penis|vaginal|cowgirl|straddling|erection|nsfw)\b/i.test(p);
+    if (leads) {
+        p = p.replace(/\bboy on top\b\s*,?/gi, '');
+        if (!hasTag('femdom')) add.push('femdom');
+        if (sexy && !hasTag('girl on top')) add.push('girl on top');
+        notes.push('ведёт героиня: femdom');
+    }
+    if (add.length) p = `${p.replace(/\s*,\s*$/, '')}, ${add.join(', ')}`;
+    notes.unshift(`глазами героини: ${add.join(', ') || '—'}`);
+    return { prompt: p, neg: 'male pov, male hands, hairy arms, 2boys, yaoi', notes };
+}
 // Ракурс: одно определение на всех (раньше условие было скопировано в три места)
 function nnbCamIsPov(camMode) { return camMode === 'pov' || camMode === 'pov_hands' || camMode === 'pov_clean' || camMode === true; }
 function nnbCamIsPovHands(camMode) { return camMode === 'pov' || camMode === 'pov_hands' || camMode === true; }
@@ -13031,7 +13057,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
         if (/\b[2-6]girls\b/i.test(desc)) {
             desc = desc.replace(/\b1girl\s*:/gi, 'female:').replace(/,\s*1girl\b/gi, ', female');
         }
-        const refs = (images.length || extraNeg || charCaptions.length)
+        let refs = (images.length || extraNeg || charCaptions.length)
             ? {
                 images,
                 extraNeg,
@@ -13068,6 +13094,16 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 ? cleanForCommand(`${countPrefix}${desc}`)
                 : cleanForCommand(isPagePrompt ? `${countPrefix}${desc}` : `${countPrefix}${desc}. ${cameraSuffix}`));
         let prompt = splitPositiveAndNegativePrompt(rawCombinedPrompt).positive;
+        // 👁 POV в NovelAI глазами героини-женщины (иначе смотрит мужчина)
+        if (isNai && nnbCamIsPov(camMode) && !comicOpts?.enabled && !reuseMeta) {
+            const pf = nnbPovGenderFix(prompt, getHeroineAppearanceEn(st), String(ctx().chat?.[Number.isInteger(mesId) ? mesId : ctx().chat.length - 1]?.mes || ''), camMode);
+            if (pf.notes.length) {
+                prompt = pf.prompt;
+                extraNeg = [extraNeg, pf.neg].filter(Boolean).join(', ');
+                if (refs) refs.extraNeg = extraNeg; else refs = { images: [], extraNeg, charCaptions: [], note: '' };
+                logImageDiag('👁 POV глазами героини', pf.notes.join(' | '));
+            }
+        }
         let targetMesIdx = sceneOnly ? -1 : (Number.isInteger(mesId) ? mesId : (ctx().chat.length - 1));
         while (targetMesIdx >= 0 && (!ctx().chat[targetMesIdx] || ctx().chat[targetMesIdx].is_system)) targetMesIdx--;
 
