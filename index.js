@@ -8011,7 +8011,9 @@ function nnbSubjectsInSpan(low, from, to, names, st) {
             if (found) out.push({ pron: g, pos: words[i].s });
             continue;
         }
-        const hit = nameList.find(n => n.low === w || (n.low.includes(' ') && low.slice(words[i].s, words[i].s + n.low.length) === n.low));
+        // полное имя или только первое («Марен» для «Марен Дикая»), если первое имя не короче 3 букв и больше ни у кого такого нет
+        const hit = nameList.find(n => n.low === w || (n.low.includes(' ') && low.slice(words[i].s, words[i].s + n.low.length) === n.low))
+            || (() => { const c = nameList.filter(n => n.low.includes(' ') && n.low.split(' ')[0].length >= 3 && n.low.split(' ')[0] === w); return c.length === 1 ? c[0] : null; })();
         if (!hit) continue;
         if (i > 0 && preps.test(words[i - 1].w) && !/[,.;]/.test(between(words[i - 1].e, words[i].s))) continue;
         let ok = false;
@@ -8097,6 +8099,7 @@ const NNB_RU_CLOTH = [
     ['сарафан', 'dress', 'pinafore dress'], ['плать', 'dress', 'dress'], ['пижам', 'dress', 'pajamas'], ['купальник', 'dress', 'swimsuit'],
     ['туфл', 'shoes', 'shoes'], ['ботин', 'shoes', 'boots'], ['сапог', 'shoes', 'boots'], ['кед', 'shoes', 'sneakers'], ['кроссовк', 'shoes', 'sneakers'],
     ['шарф', 'neck', 'scarf'], ['галстук', 'neck', 'necktie'],
+    ['накидк', 'outer', 'cloak'], ['мантию', 'outer', 'cloak'], ['мантия', 'outer', 'cloak'], ['мантии', 'outer', 'cloak'], ['капюшон', 'outer', 'hood'],
 ];
 const NNB_RU_CLOTH_ADJ = [
     // цвет
@@ -8105,7 +8108,7 @@ const NNB_RU_CLOTH_ADJ = [
     // материал / вид
     ['кожан', 'leather', 'm'], ['джинсов', 'denim', 'm'], ['пухов', 'puffy', 'm'], ['шерстян', 'wool', 'm'], ['вельвет', 'corduroy', 'm'], ['шелков', 'silk', 'm'], ['льнян', 'linen', 'm'], ['больничн', 'hospital', 'm'], ['вязан', 'knit', 'm'],
 ];
-const NNB_REMOVE_VERB_RE = /^(?:вернул[аи]?|вернуть|сдал[аи]?|сдать|отдал[аи]?|отдать|снял[аи]?|снять|сняв|сбросил[аи]?|скинул[аи]?|стянул[аи]?|выбросил[аи]?)$/;
+const NNB_REMOVE_VERB_RE = /^(?:вернул[аи]?|вернуть|сдал[аи]?|сдать|отдал[аи]?|отдать|снял[аи]?|снять|сняв|сбросил[аи]?|скинул[аи]?|стянул[аи]?|выбросил[аи]?|снимает|снимают|сбрасывает|сбрасывают|скидывает|скидывают|стягивает|стягивают|сбросив|скинув|стянув)$/;
 function nnbRuClothAt(word) {
     const w = String(word || '').toLowerCase().replace(/ё/g, 'е');
     for (const [stem, cat, en] of NNB_RU_CLOTH) if (w.startsWith(stem)) return { stem, cat, en };
@@ -8136,6 +8139,8 @@ function nnbPostClothes(postText, names, st) {
         }
         let remove = false;
         for (let k = Math.max(0, i - 4); k <= Math.min(words.length - 1, i + 4); k++) if (k !== i && NNB_REMOVE_VERB_RE.test(words[k].w)) remove = true;
+        // «без накидки» — вещи на герое нет (но «платье без рукавов» — не про снятие: «без» должно стоять прямо перед вещью)
+        if (i > 0 && words[i - 1].w === 'без') remove = true;
         const inSpeech = masked[words[i].s] === ' ' && raw[words[i].s] !== ' ';
         const hero = inSpeech ? '' : nnbSubjectAt(raw, words[i].s, names, st, true);
         // «её сарафана» при подлежащем-парне: вещь не его, а последней упомянутой девушки
@@ -9305,7 +9310,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
         : '';
     const drawnLooksLines = Object.values(st.castLooks || {})
         .filter(v => v && v.name && Array.isArray(v.ident) && v.ident.length && isNameMentionedInText(v.name, sceneMatchText)
-            && !npcsForPrompt.some(n => String(n?.name || '').trim().toLowerCase().replace(/ё/g, 'е') === String(v.name).trim().toLowerCase().replace(/ё/g, 'е')))
+            && !npcsForPrompt.some(n => String(n?.appearanceEn || '').trim() && String(n?.name || '').trim().toLowerCase().replace(/ё/g, 'е') === String(v.name).trim().toLowerCase().replace(/ё/g, 'е')))
         .slice(0, 6).map(v => `— ${v.name}: [Tags: ${v.ident.join(', ')}] (looks as already drawn earlier — keep them)`);
     const npcCardsList = [
         mcAppLine,
@@ -9391,13 +9396,14 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         forcedCastLine,
         whisperLine,
         'Answer strictly by the template, no explanations:',
-        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room. New people and CREATURES who act in the post (a waiter, a monster, a wolf, a demon) ARE in CAST under the name the post uses, and their key moment gets its own frame: a monster attack or a creature appearing is never skipped. Describe a creature fully in every frame from the post text (size, body, colours, eyes, distinctive parts), never as just «monster»`,
+        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room. New people and CREATURES who act in the post (a waiter, a monster, a wolf, a demon) ARE in CAST under the name the post uses, and their key moment gets its own frame: a monster attack or a creature appearing is never skipped. For creatures, use the established reference or LOOKS passport in every visible frame, including their distinctive body and features; never use just «monster»`,
         ...(comicOpts && comicOpts.enabled && comicOpts.stripMode
             ? [
+                'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
                 ...nnbPanelFormatLines(comicOpts, [
-                'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: 1girl or 1boy, the name of the character, then their tags || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
-                'PANEL2: START STRICTLY WITH ONE OF 4 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: 1girl/1boy, solo, hand focus — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: 1girl/1boy, solo, close-up, upper body, jawline, chin, collarbone — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters). An intimate 18+ moment is not a type — write it as a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
-                'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: 1girl, solo, close-up, portrait, upper body OR 1boy, solo, close-up, portrait, upper body — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
+                'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
+                'PANEL2: START STRICTLY WITH ONE OF 4 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures). An intimate 18+ moment is not a type — write it as a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
+                'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
                 ]),
             ]
@@ -10024,6 +10030,18 @@ function nnbApplyIdentityLock(text, hero) {
     const add = hero.ident.filter(x => !low.includes(x.toLowerCase()));
     return [...parts, ...add].join(', ');
 }
+// «1girl, 1girl» → «2girls» (и так же для парней): модель иногда пишет двоих так, а Блокнот и NovelAI считают по «2girls»
+function nnbMergeRepeatedCountTags(text) {
+    let t = String(text || '');
+    for (const [one, many] of [['1girl', 'girls'], ['1boy', 'boys']]) {
+        const re = new RegExp(`\\b${one}\\b`, 'gi');
+        const n = (t.match(re) || []).length;
+        if (n < 2 || new RegExp(`\\b[2-6]${many}\\b`, 'i').test(t)) continue;
+        let k = 0;
+        t = t.replace(re, () => (k++ === 0 ? `${Math.min(n, 6)}${many}` : '')).replace(/,\s*,+/g, ',').replace(/^\s*,\s*|\s*,\s*$/g, '');
+    }
+    return t;
+}
 function nnbSlotGender(cap) {
     const c = String(cap || '');
     if (/\b1girl\b/i.test(c) || (/\b(woman|girl|female)\b/i.test(c) && !/\b(1boy|man|male)\b/i.test(c.replace(/\bwoman\b/gi, '')))) return 'girl';
@@ -10117,12 +10135,72 @@ function nnbRememberCastLooks(st, name, ident, gender = '') {
 }
 // Имена героев в тегах кадра нужны только Блокноту (чтобы понять, кто где). NovelAI имя без канона не знает
 // или путает с другим персонажем («Anya» → Аня Форджер), поэтому перед рисованием такие теги убираем
+function nnbLooksCard(st, name) {
+    const norm = x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const key = norm(name);
+    return [...(st?.npcs || []), st?.mainCharCard].filter(Boolean).find(c => norm(c.name) === key && String(c.appearanceEn || '').trim());
+}
+function nnbReadLooksPassports(st, raw) {
+    const cast = [];
+    for (const line of String(raw || '').split(/\r?\n/)) {
+        const m = line.match(/^[\s>*_#-]*CAST\s*[:：—–-]\s*(.+)$/i);
+        if (m) for (const name of m[1].split(/[,;]/).map(x => x.trim()).filter(Boolean)) { if (!cast.some(n => n.toLowerCase().replace(/ё/g, 'е') === name.toLowerCase().replace(/ё/g, 'е'))) cast.push(name); }
+    }
+    for (const line of String(raw || '').split(/\r?\n/)) {
+        const m = line.match(/^[\s>*_#-]*LOOKS\s*[:：—–-]\s*(.+)$/i);
+        if (!m) continue;
+        for (const entry of m[1].split(/\s*;\s*/)) {
+            const eq = entry.indexOf('=');
+            if (eq < 1) continue;
+            const label = entry.slice(0, eq).trim();
+            const matches = cast.filter(n => nnbNameLatinRe(n)?.test(label));
+            if (matches.length !== 1) continue;
+            const name = matches[0], key = name.toLowerCase().replace(/ё/g, 'е');
+            if (nnbLooksCard(st, name) || nnbCastLooksFor(st, name) || nnbIsHeroineName(name)) continue;
+            const allTags = entry.slice(eq + 1).split(/\s*,\s*/).map(t => t.trim()).filter(t => t && /^[a-z0-9][a-z0-9 ()'_-]*$/i.test(t));
+            // В паспорте только внешность: счётчик людей, поза, действие и выражение лица меняются от кадра к кадру
+            const notLook = /^(?:[1-6](?:girl|boy)s?|solo|no humans)$|\b(?:sitting|standing|kneeling|lying|crouching|squatting|leaning|walking|running|holding|carrying|warming|looking|staring|gazing|pointing|on (?:her|his|their) lap|on lap|expression|smil\w*|frown\w*|crying|tears|blush\w*|gaze|pose|panting)\b/i;
+            const ident = allTags.filter(t => !notLook.test(t)).slice(0, 16);
+            const dropped = allTags.filter(t => notLook.test(t));
+            if (ident.length < 2) continue;
+            if (!st.castLooks || typeof st.castLooks !== 'object') st.castLooks = {};
+            if (st.castLooks[key]) continue;
+            st.castLooks[key] = { name, ident, gender: nnbSlotGender(allTags.join(', ')), passport: true };
+            logImageDiag(`🧬 Паспорт внешности «${name}» запомнен${dropped.length ? ` (без позы/выражения: ${dropped.join(', ')})` : ''}`, ident.join(', '));
+            try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
+        }
+    }
+}
+function nnbApplyLooksPassports(st, text, cast, frameNo, captions = [], log = true, original = '') {
+    let result = String(text || '');
+    const names = (cast || []).map(x => typeof x === 'string' ? x : x?.name).filter(Boolean);
+    const candidates = names.filter(n => nnbCastLooksFor(st, n) && !nnbLooksCard(st, n));
+    const evidence = [result, ...captions, original].join(', ');
+    const named = names.filter(n => nnbNameLatinRe(n)?.test(evidence));
+    for (const name of candidates) {
+        const entry = st.castLooks[String(name).trim().toLowerCase().replace(/ё/g, 'е')];
+        const own = nnbNameLatinRe(name)?.test(evidence);
+        const presentTags = entry.ident.filter(t => evidence.split(/\s*,\s*/).some(x => x.trim().toLowerCase() === t.toLowerCase()));
+        const inferred = !named.length && candidates.length === 1 && presentTags.length >= 2;
+        if (!own && !inferred) continue;
+        const parts = result.split(/\s*,\s*/).filter(Boolean);
+        const existing = new Set(parts.map(x => x.trim().toLowerCase()));
+        const add = entry.ident.filter(t => !existing.has(t.toLowerCase()));
+        if (!add.length) continue;
+        let pos = 0;
+        while (pos < parts.length && (/^(?:[1-9][a-z]+|solo)$/i.test(parts[pos].trim()) || nnbNameLatinRe(name)?.test(parts[pos].trim()))) pos++;
+        parts.splice(pos, 0, ...add);
+        result = parts.join(', ');
+        if (log) logImageDiag(`🧬 Паспорт внешности «${entry.name}» добавлен в кадр ${frameNo}: +${add.length} тегов`);
+    }
+    return result;
+}
 function nnbStripNameTokensForNai(text, names) {
     const res = (names || []).map(n => nnbNameLatinRe(n)).filter(Boolean);
     if (!res.length) return String(text || '');
     return String(text || '').split(/\s*,\s*/).filter(t => {
         const tt = t.trim().replace(/^[([{]+|[)\]}]+$/g, '').replace(/^\d+(?:\.\d+)?::|::$/g, '').trim();
-        if (!tt || !/^[A-ZА-ЯЁ][\w'’-]*(?:\s+[A-ZА-ЯЁ][\w'’-]*){0,2}$/.test(tt)) return true;
+        if (!tt || !/^[a-zа-яё][\wа-яё'’-]*(?:\s+[a-zа-яё][\wа-яё'’-]*){0,2}$/i.test(tt)) return true;
         return !res.some(re => re.test(tt));
     }).join(', ');
 }
@@ -10146,7 +10224,7 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         if (castLow.length && !castLow.some(cn => cn === nm || (cn.length >= 3 && nm.length >= 3 && (cn.includes(nm) || nm.includes(cn))))) continue;
         seen.add(nm);
         // карточка без внешности, но героя уже рисовали (запомнили с первого кадра) — берём ту внешность
-        if (!String(n.appearanceEn || '').trim() && !n.__persona && nnbCastLooksFor(st, n.name)) {
+        if (!String(n.appearanceEn || '').trim() && !n.__persona && nnbCastLooksFor(st, n.name) && !st.castLooks?.[String(n.name).trim().toLowerCase().replace(/ё/g, 'е')]?.passport) {
             const lk = nnbCastLooksFor(st, n.name);
             if (settings().autoAppearance !== false && (st.npcs || []).includes(n)) {
                 n.appearanceEn = lk;
@@ -10218,6 +10296,18 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
     const clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
     if (clothesChange) reg.forEach(h => { if (!nnbIsHeroineName(h.name)) h.outfit = ''; }); // наряд героини меняет только она сама в гардеробе
+    // На этой странице героиня сняла вещь («без накидки», «сбрасывает накидку»): гардероб не трогаем, но на этой странице вещь не дорисовываем
+    try {
+        const pageTxt = String(comicOpts?.chunkText || '').trim() || postFull;
+        const offNow = nnbPostClothes(pageTxt, nnbAllHeroNames(st), st).filter(it => it.remove && it.hero && !it.inSpeech && it.en);
+        for (const it of offNow) {
+            const h = reg.find(x => nnbIsHeroineName(x.name) && nnbIsHeroineName(it.hero));
+            if (!h) continue;
+            const sig = it.en.split(' ').pop();
+            h.removed = [...(Array.isArray(h.removed) ? h.removed : []).filter(r => (r?.sig || r) !== sig), { cat: it.cat, sig }];
+            logImageDiag(`👔 ${h.name}: на этой странице без «${sig}» (в тексте: ${it.ru}); гардероб не меняю`);
+        }
+    } catch (e) { /* ignore */ }
     return { reg, clothesChange };
 }
 // Блоки «кто есть кто» для страницы одной картинкой: внешность и одежда каждого героя, номер его образца среди картинок
@@ -10325,7 +10415,7 @@ function nnbPanelFormatLines(comicOpts, defaults) {
         const k = i + 1;
         if (sh === 'strip') return `PANEL${k}: full English prompt of frame ${k} — it fills a THIN WIDE STRIP: an extreme close-up of ONE detail of this moment (eyes, lips, hands or an object), no full figures, no second person`;
         if (sh === 'tall') return `PANEL${k}: full English prompt of frame ${k} — it fills a TALL NARROW panel: ONE character of this moment, solo, full body from head to toe (standing or sitting), looks + clothes + surroundings`;
-        if (sh === 'wide') return `PANEL${k}: full English prompt of frame ${k} — it fills a WIDE panel: wide shot of the place with the 1–2 characters of this moment, looks + clothes (if two or more — add at the end: || CHAR1: 1girl or 1boy, the name of the character, then their tags || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))`;
+        if (sh === 'wide') return `PANEL${k}: full English prompt of frame ${k} — it fills a WIDE panel: wide shot of the place with the 1–2 characters of this moment, looks + clothes (if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))`;
         return line;
     });
 }
@@ -10642,10 +10732,17 @@ function nnbApplyFullOutfit(text, outfit) {
     return [...kept, ...look.filter(l => !cur.includes(low(l)))].join(', ');
 }
 function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null, full = false) {
-    if (full) return nnbApplyFullOutfit(text, outfit);
+    // снятая вещь: убираем и из кадра, и из памяти одежды (иначе её допишут обратно). Тег одежды узнаём по слову-признаку
+    const isRemovedTok = t => Array.isArray(removed) && removed.some(r => { const sig = (r && r.sig) || r; return sig && new RegExp(`\\b${sig}s?\\b`, 'i').test(t) && (!r.cat || !nnbClothCat(t) || nnbClothCat(t) === r.cat); });
+    if (full) {
+        if (!Array.isArray(removed) || !removed.length) return nnbApplyFullOutfit(text, outfit);
+        const keptOutfit = String(outfit || '').split(/\s*,\s*/).filter(t => t && !isRemovedTok(t)).join(', ');
+        const keptText = String(text || '').split(/\s*,\s*/).filter(t => t && !isRemovedTok(t)).join(', ');
+        return nnbApplyFullOutfit(keptText, keptOutfit);
+    }
     let parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
-    if (Array.isArray(removed) && removed.length) parts = parts.filter(t => !removed.some(r => nnbClothCat(t) === r.cat && new RegExp(`\\b${r.sig}\\b`, 'i').test(t)));
-    const lockToks = nnbOutfitTokens(outfit);
+    if (Array.isArray(removed) && removed.length) parts = parts.filter(t => !isRemovedTok(t));
+    const lockToks = nnbOutfitTokens(outfit).filter(t => !isRemovedTok(t));
     if (!lockToks.length) return String(text || '');
     const joined = parts.join(', ');
     if (/\b(nude|naked|completely nude|undressing|topless|bottomless|towel only)\b/i.test(joined)) return joined;
@@ -11549,8 +11646,9 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
     }
     const hasGirls = /\b([1-6]girls?|female|woman|girl)\b/i.test(cleanDesc);
     const hasBoys = /\b([1-6]boys?|male|man|boy)\b/i.test(cleanDesc);
-    const hasMultiGirls = /\b([2-6]girls|multiple girls|two women|two girls)\b/i.test(cleanDesc);
-    const hasMultiBoys = /\b([2-6]boys|multiple boys|two men|two boys)\b/i.test(cleanDesc);
+    // «1girl, 1girl» (модель так пишет двоих) — это двое, а не одиночный кадр
+    const hasMultiGirls = /\b([2-6]girls|multiple girls|two women|two girls)\b/i.test(cleanDesc) || (cleanDesc.match(/\b1girl\b/gi) || []).length >= 2;
+    const hasMultiBoys = /\b([2-6]boys|multiple boys|two men|two boys)\b/i.test(cleanDesc) || (cleanDesc.match(/\b1boy\b/gi) || []).length >= 2;
     const isExplicitSolo = /\bsolo\b/i.test(cleanDesc) || (hasGirls && !hasBoys && !hasMultiGirls) || (hasBoys && !hasGirls && !hasMultiBoys);
 
     let activeCharCaps = [];
@@ -11821,7 +11919,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
         const note = lay ? nnbLayoutPanelNotes(lay, framesN).replace(/^\n+/, '') : '';
         return `PAGE ${k + 1}${k === 0 ? ' (the TARGET PIECE above)' : ''}: «${String(p.text || '').trim()}»${note ? `\n${note}` : ''}`;
     });
-    req += `\n\n[📚 WHOLE-CHAPTER MODE: storyboard ALL ${n} pages of this chapter in ONE answer, page by page in order. Each page has its own piece of the post below: build its PANEL and QUOTE lines ONLY from its own piece, following all the rules above. Keep every character's looks and clothes identical on all pages unless the text changes them.\n\n${pageLines.join('\n\n')}\n\nANSWER FORMAT: for every page first a line «=== PAGE k ===», then its lines exactly as in the template above (CAST:, PANEL1..PANEL${framesN}, the QUOTE lines). All ${n} pages, no other text.]`;
+    req += `\n\n[📚 WHOLE-CHAPTER MODE: storyboard ALL ${n} pages of this chapter in ONE answer, page by page in order. Each page has its own piece of the post below: build its PANEL and QUOTE lines ONLY from its own piece, following all the rules above. Keep every character's looks and clothes identical on all pages unless the text changes them.\n\n${pageLines.join('\n\n')}\n\nANSWER FORMAT: for every page first a line «=== PAGE k ===», then its lines exactly as in the template above (CAST:, LOOKS: (only for characters without a reference or earlier passport), PANEL1..PANEL${framesN}, the QUOTE lines. Reuse the same LOOKS for each character across the chapter). All ${n} pages, no other text.]`;
     // модели с размышлениями тратят на размышление 5–7 тыс. токенов ещё до ответа — даём запас (провайдер, который не примет, вернёт к 8192)
     const budget = Math.min(32768, 8192 + 3000 * n);
     logImageDiag(`📚 Один запрос на всю главу: раскадровка ${n} стр. (задание ≈${Math.round(req.length / 3.2)} токенов, лимит ответа ${budget}), раскладки: ${layouts.map((l, k) => `стр.${k + 1} ${l || "обычная"}`).join(", ")}`);
@@ -11833,6 +11931,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
         if (nnbIsStopError(e)) throw e;
         console.warn('[npc_notebook] batch storyboard', e);
     }
+    nnbReadLooksPassports(st, raw);
     const parts = String(raw).split(/^[ \t>*_#=~-]*(?:PAGE|СТРАНИЦА)\s*[#№]?\s*(\d+)\b[^\n]*$/gim);
     const out = pages.map(() => null);
     for (let k = 1; k + 1 < parts.length; k += 2) {
@@ -12024,6 +12123,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     else cast = rawCast.split(/[,;]/).map(x => x.trim().toLowerCase().replace(/ё/g, 'е')).filter(Boolean);
                     continue;
                 }
+                if (/^LOOKS\s*[:：—–-]/i.test(line)) { inSceneBlock = false; lastPanelIndex = -1; continue; }
                 m = line.match(/^(?:NEGATIVE(?:\s+PROMPT)?|UNDESIRED(?:\s+CONTENT)?|UC)\s*[:：—–-]\s*(.+)$/i);
                 if (m) {
                     inSceneBlock = false;
@@ -12057,6 +12157,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     sceneLines.push(line.replace(/\]$/, '').trim());
                 }
             }
+            nnbReadLooksPassports(st, raw);
             if (!desc && sceneLines.length) {
                 desc = sceneLines.join(', ').replace(/,\s*,+/g, ', ').trim();
             }
@@ -12064,7 +12165,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 desc = parsePanelTextAndCharSlots(panelPrompts[0]).prompt || panelPrompts[0];
             }
             if (!desc && raw) {
-                const fallbackLines = answerLines(raw).filter(l => !/^(CAST|NEGATIVE|UC|PANEL\s*\d+|QUOTE\s*\d*|CHAR\s*\d+)\s*[:：—–-]/i.test(l) && !/^<\/?nai_imagen>/i.test(l));
+                const fallbackLines = answerLines(raw).filter(l => !/^(CAST|LOOKS|NEGATIVE|UC|PANEL\s*\d+|QUOTE\s*\d*|CHAR\s*\d+)\s*[:：—–-]/i.test(l) && !/^<\/?nai_imagen>/i.test(l));
                 if (fallbackLines.length) desc = fallbackLines.join(', ').trim();
             }
             const splitDesc = splitPositiveAndNegativePrompt(desc);
@@ -12467,6 +12568,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 sceneDrawingStartedAt = Date.now(); // обновляем таймер на каждом кадре полосы, чтобы 3–4 кадра не сбрасывались по таймауту!
                 const parsedPanel = parsePanelTextAndCharSlots(framesToDraw[fIdx]);
                 let rawFrameDesc = cleanSingleComicPanelPrompt(parsedPanel.prompt || framesToDraw[fIdx], fIdx, framesToDraw[0] || desc);
+                rawFrameDesc = nnbMergeRepeatedCountTags(rawFrameDesc);
                 try {
                     if (!pageCastReg) {
                         const pc = await nnbPreparePageCast(st, mesId, comicOpts, cast, framesToDraw[0] || '');
@@ -12527,6 +12629,14 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 if (isNai) {
                     const nameList = [...(pageCastReg || []).filter(h => !h.canon).map(h => h.name), ...((pageCastReg && pageCastReg.strangers) || [])];
                     const b4 = [validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ');
+                    const slotCaps = (frameRefs && Array.isArray(frameRefs.charCaptions)) ? frameRefs.charCaptions : [];
+                    if (slotCaps.length >= 2) {
+                        // Двое и больше в кадре: паспорт — только в слот того, кого он описывает, иначе внешность достанется всем
+                        frameRefs.charCaptions = slotCaps.map(c => nnbApplyLooksPassports(st, c, cast, fIdx + 1, [], true));
+                    } else {
+                        validatedFramePrompt = nnbApplyLooksPassports(st, validatedFramePrompt, cast, fIdx + 1, slotCaps, true, framesToDraw[fIdx]);
+                        if (slotCaps.length) frameRefs.charCaptions = slotCaps.map(c => nnbApplyLooksPassports(st, c, cast, fIdx + 1, [], false));
+                    }
                     validatedFramePrompt = nnbStripNameTokensForNai(validatedFramePrompt, nameList);
                     if (frameRefs && Array.isArray(frameRefs.charCaptions)) frameRefs.charCaptions = frameRefs.charCaptions.map(c => nnbStripNameTokensForNai(c, nameList));
                     if ([validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ') !== b4) logImageDiag(`Кадр ${fIdx + 1}: имена героев убраны из тегов для NovelAI (он их не знает или путает с другими персонажами)`);
