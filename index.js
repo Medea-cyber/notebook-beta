@@ -10094,11 +10094,23 @@ async function nnbAutoFillCastAppearance(st, mesId, comicOpts, castNames = []) {
         let changed = false;
         for (const n of heroes) {
             if (settings().autoAppearance === false) break;
-            if (String(n.appearanceEn || '').trim() || n._autoAppearTried) continue;
+            if (String(n.appearanceEn || '').trim()) continue;
+            // уже есть паспорт внешности (нарисован раньше или описан моделью промптов) — берём его, без лишнего запроса
+            const known = nnbCastLooksFor(st, n.name);
+            if (known) {
+                n.appearanceEn = known;
+                changed = true;
+                logImageDiag(`🧬 Внешность «${n.name}» взята из паспорта внешности (без запроса к модели)`, known);
+                continue;
+            }
+            if (n._autoAppearTried) continue;
             n._autoAppearTried = true;
             logImageDiag(`🧬 У героя «${n.name}» не заполнена внешность (англ.) — составляю один раз по карточке`);
             const res = await quietGenerateImagePrompt(buildHeroAppearancePrompt(n));
-            const tags = String(res || '').replace(/^(?:TAGS|APPEARANCE)\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
+            // модель иногда дописывает после тегов целый пост — берём только первую строку, если она похожа на теги
+            const firstLine = String(res || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+            const lineIsTags = firstLine.includes(',') && !/[а-яё]/i.test(firstLine);
+            const tags = (lineIsTags ? firstLine : String(res || '')).replace(/^(?:TAGS|APPEARANCE)\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
             if (tags && !NNB_REASONING_DETECT_RE.test(tags) && tags.length < 600) {
                 n.appearanceEn = tags;
                 changed = true;
@@ -20059,7 +20071,9 @@ async function openNpcCardPopup(n) {
             try {
                 const pText = buildHeroAppearancePrompt(n);
                 const resTags = await quietGenerateImagePrompt(pText);
-                const cleanTags = String(resTags || '').replace(/^(?:TAGS|APPEARANCE)\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
+                const firstLine = String(resTags || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+                const lineIsTags = firstLine.includes(',') && !/[а-яё]/i.test(firstLine);
+                const cleanTags = (lineIsTags ? firstLine : String(resTags || '')).replace(/^(?:TAGS|APPEARANCE)\s*[:：—–-]\s*/i, '').replace(/[\r\n]+/g, ', ').trim();
                 if (cleanTags) {
                     n.appearanceEn = cleanTags;
                     appEnInp.val(cleanTags);
