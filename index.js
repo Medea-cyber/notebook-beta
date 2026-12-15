@@ -6324,7 +6324,12 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
             extra_noise_seed: seed,
         };
         if (isV4Plus) {
-            const rawCharCaps = Array.isArray(refs?.charCaptions) ? refs.charCaptions.filter(Boolean).slice(0, 6) : [];
+            let rawCharCaps = Array.isArray(refs?.charCaptions) ? refs.charCaptions.filter(Boolean).slice(0, 6) : [];
+            // 👥 кто кого (source#/target#), контакт без точек «слева/справа», платье на парне — в негатив девушке
+            const inter = nnbAdjustCharInteraction(rawCharCaps, fullPrompt);
+            rawCharCaps = inter.caps;
+            if (inter.notes.length) logImageDiag('👥 Взаимодействие героев для NovelAI', inter.notes.join(' | '));
+            if (inter.baseAdd) params.prompt = `${params.prompt}, ${inter.baseAdd}`;
             const centersForCount = cnt => {
                 if (cnt === 2) return [{ x: 0.3, y: 0.5 }, { x: 0.7, y: 0.5 }];
                 if (cnt === 3) return [{ x: 0.2, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.8, y: 0.5 }];
@@ -6341,20 +6346,20 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
                     };
                 })
                 : [];
-            const builtNegCharCaptions = builtCharCaptions.map(cObj => ({
-                char_caption: 'lowres, bad anatomy, bad hands, merged bodies, fused limbs',
+            const builtNegCharCaptions = builtCharCaptions.map((cObj, idx) => ({
+                char_caption: ['lowres, bad anatomy, bad hands, merged bodies, fused limbs', ...(inter.negs[idx] || [])].join(', '),
                 centers: cObj.centers,
             })).map(cObj => isStrictMonochrome ? { ...cObj, char_caption: `color, colorful, full color, yellow, orange, pink, red, blue, green, brown, blonde, ${cObj.char_caption}` } : cObj);
             if (builtCharCaptions.length) {
                 logImageDiag(`NovelAI V4/V5 Multi-Character слоты (${builtCharCaptions.length} перс.)`, builtCharCaptions.map((c, i) => `CHAR${i + 1}: ${c.char_caption}`).join(' | '));
             }
             params.v4_prompt = {
-                use_coords: builtCharCaptions.length >= 2,
+                use_coords: builtCharCaptions.length >= 2 && inter.useCoords,
                 use_order: true,
-                caption: { base_caption: fullPrompt, char_captions: builtCharCaptions },
+                caption: { base_caption: params.prompt, char_captions: builtCharCaptions },
             };
             params.v4_negative_prompt = {
-                use_coords: builtNegCharCaptions.length >= 2,
+                use_coords: builtNegCharCaptions.length >= 2 && inter.useCoords,
                 use_order: false,
                 caption: { base_caption: negPrompt, char_captions: builtNegCharCaptions },
             };
@@ -10636,6 +10641,87 @@ const NNB_PAGE_LAYOUT_NAMES = [
 ];
 // Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
 // Текст страницы описывает сам акт: откровенный кадр не должен попасть в узкую полосу (там его обрезает до неузнаваемости)
+// ===== 👥 Взаимодействие двух героев для NovelAI: кто кого (source#/target#), без раздвигания по точкам, платье — у того, кто его носит =====
+// действие → тег NovelAI (source# — тот, кто делает; target# — тот, с кем делают)
+const NNB_ACT_ACTIVE = [
+    [/\bsitting on (?:his |her |another'?s? |someone'?s? )?lap\b|\bon (?:his|her) lap\b|\bcurl(?:ing|ed) up on lap\b/i, 'sitting on lap'],
+    [/\bsitting on (?:person|another|him|her)\b/i, 'sitting on person'],
+    [/\bstraddling\b/i, 'straddling'],
+    [/\bprincess carry(?:ing)?\b/i, 'princess carry'],
+    [/\bcarrying (?:him|her|another|person)\b|\bcarrying\b/i, 'carrying'],
+    [/\bpiggyback\b/i, 'piggyback'],
+    [/\bpinning (?:him|her|another)? ?down\b|\bholding (?:him|her|another)? ?down\b|\bholding (?:his|her|another'?s) wrists\b|\bwrist grab\b/i, 'pinning down'],
+    [/\bheadpat(?:ting)?\b|\bpetting (?:his|her) head\b/i, 'headpat'],
+    [/\bear scratch(?:ing)?\b|\bscratching (?:behind )?(?:his |her |the )?(?:[a-z]+ ){0,2}ears?\b/i, 'petting'],
+    [/\bhug(?:ging)? from behind\b/i, 'hug from behind'],
+    [/\bfeeding (?:him|her)\b/i, 'feeding'],
+    [/\bputting collar on\b|\bfastening (?:a )?collar\b/i, 'collar'],
+];
+const NNB_ACT_PASSIVE = [
+    [/\bbeing carried\b|\bcarried\b/i, 'carrying'],
+    [/\bpinned(?: down)?\b|\blying under (?:her|him)\b|\bwrists held\b/i, 'pinning down'],
+    [/\bbeing petted\b|\bhead being patted\b/i, 'headpat'],
+    [/\bon (?:her|his) lap holding\b|\bholding (?:him|her) on lap\b|\blap (?:seat|cushion)\b/i, 'sitting on lap'],
+];
+// контакт: точки слева/справа не ставим, пусть NovelAI сам расставит тела
+const NNB_CONTACT_RE = /\b(sitting on (?:his |her |another'?s? |someone'?s? )?lap|on (?:his|her) lap|curl(?:ing|ed) up on lap|sitting on (?:person|another)|straddling|girl on top|boy on top|on top of (?:him|her)|carrying (?:him|her|another)|being carried|princess carry|piggyback|pinned(?: down)?|pinning (?:him|her)? ?down|holding (?:him|her)? ?down|lying on (?:person|another|him|her)|cowgirl position|reverse cowgirl|spooning|(?:source|target)#(?:sitting on lap|sitting on person|straddling|princess carry|carrying|piggyback|pinning down))\b/i;
+const NNB_FEM_CLOTH_RE = /\b((?:[a-z-]+ )?(?:sundress|dress|skirt|miniskirt|frills|frilled \w+|ruffles|ruffled \w+|thighhighs|stockings|pantyhose|maid outfit|maid headdress|apron dress|bikini|lingerie|camisole|high heels|pumps|bra|panties|garter belt))\b/gi;
+function nnbAdjustCharInteraction(caps, basePrompt) {
+    const list = (Array.isArray(caps) ? caps : []).map(c => String(c || ''));
+    const out = { caps: list.slice(), negs: list.map(() => []), useCoords: list.length >= 2, notes: [], baseAdd: '' };
+    // один парень в кадре в женской одежде — crossdressing в общий промпт (иначе NovelAI рисует девушку)
+    if (list.length < 2) {
+        const b = String(basePrompt || '');
+        if (/\b1boy\b/i.test(b) && !/\b1girl\b/i.test(b) && !/\bcrossdressing\b/i.test(b) && (b.match(NNB_FEM_CLOTH_RE) || []).length) { out.baseAdd = 'crossdressing'; out.notes.push('парень в женской одежде: crossdressing'); }
+        return out;
+    }
+    if (list.length !== 2) return out;
+    const isBoy = c => /^\s*(?:1boy|boy)\b/i.test(c) || (/\b1boy\b/i.test(c) && !/\b1girl\b/i.test(c));
+    const isGirl = c => /^\s*(?:1girl|girl)\b/i.test(c) || (/\b1girl\b/i.test(c) && !/\b1boy\b/i.test(c));
+    const has = (c, t) => new RegExp(`(^|,)\\s*(?:source|target|mutual)#${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(,|$)`, 'i').test(c);
+    // 1) кто кого: дописываем source#/target# паре
+    for (let i = 0; i < 2; i++) {
+        const j = 1 - i;
+        for (const [re, tag] of NNB_ACT_ACTIVE) {
+            if (re.test(list[i].replace(/\b(?:source|target|mutual)#[^,]*/gi, '')) && !has(out.caps[i], tag)) {
+                out.caps[i] += `, source#${tag}`;
+                if (!has(out.caps[j], tag)) out.caps[j] += `, target#${tag}`;
+                out.notes.push(`${tag}: ${i + 1}→${j + 1}`);
+            }
+        }
+        for (const [re, tag] of NNB_ACT_PASSIVE) {
+            if (re.test(list[i].replace(/\b(?:source|target|mutual)#[^,]*/gi, '')) && !has(out.caps[i], tag) && !has(out.caps[j], tag)) {
+                out.caps[i] += `, target#${tag}`;
+                out.caps[j] += `, source#${tag}`;
+                out.notes.push(`${tag}: ${j + 1}→${i + 1}`);
+            }
+        }
+        // уже есть source#X без target#X у второго (и наоборот) — достраиваем пару
+        for (const m of out.caps[i].matchAll(/\b(source|target)#([^,]+)/gi)) {
+            const other = m[1].toLowerCase() === 'source' ? 'target' : 'source';
+            const tag = m[2].trim();
+            if (!new RegExp(`\\b${other}#${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(,|$)`, 'i').test(out.caps[j])) {
+                out.caps[j] += `, ${other}#${tag}`;
+                out.notes.push(`пара ${m[1]}#${tag}`);
+            }
+        }
+    }
+    // 2) контакт — без точек «слева/справа»
+    if (NNB_CONTACT_RE.test(`${basePrompt || ''}, ${out.caps.join(', ')}`)) { out.useCoords = false; out.notes.push('контакт: без точек'); }
+    // 3) женская одежда на парне: crossdressing ему, эта одежда — в негатив девушке
+    for (let i = 0; i < 2; i++) {
+        const j = 1 - i;
+        if (!isBoy(out.caps[i]) || !isGirl(out.caps[j])) continue;
+        const cloth = [...new Set((out.caps[i].match(NNB_FEM_CLOTH_RE) || []).map(x => x.toLowerCase().trim()))];
+        if (!cloth.length) continue;
+        const girlHasOwn = cloth.filter(x => new RegExp(`\\b${x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(out.caps[j]));
+        const toNeg = cloth.filter(x => !girlHasOwn.includes(x));
+        if (!/\bcrossdressing\b/i.test(out.caps[i])) out.caps[i] += ', crossdressing';
+        if (toNeg.length) out.negs[j].push(...toNeg);
+        out.notes.push(`платье на парне: crossdressing; девушке в негатив: ${toNeg.join(', ') || '—'}`);
+    }
+    return out;
+}
 const NNB_RU_SEX_ACT_RE = /(вход(ил|ит)\s+в\s+неё|вош[её]л\s+в\s+неё|в\s+неё,|взял\s+её|опустилась\s+на\s+него|оседлал[аи]?|языком|минет|член|кончи(л|ла|ть)|оргазм|трахал|двигал(ся|ась)\s+(в\s+ней|на\s+нём)|ласкал[аи]?\s+(её|его)\s+(языком|ртом)|взяла\s+его\s+в\s+рот)/i;
 // ===== 🛡 Откровенное без модели промптов: она видит смягчённый текст и метки «Интимная близость №N», откровенный кадр Блокнот собирает сам по словарю =====
 function nnbRuNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
@@ -11190,7 +11276,9 @@ const NNB_CLOTHES_CHANGE_RU_RE = new RegExp(
     // явное переодевание/раздевание само по себе
     '(?:переодел|переоделась|разделся|разделась|раздевал|обнажен|обнажён|голая|голый|нагишом|без одежды)'
     // или глагол + предмет одежды в пределах нескольких слов («сняла куртку», «натянул свитер»)
-    + '|(?:снял|сняла|стянул|сбросил|скинул|сдернул|сдёрнул|спустил|расстегнул|распахнул|надел|натянул|накинул|набросил|облачил|переобул|разул)[а-яё]*(?:\\s+[а-яё]+){0,3}?\\s+' + NNB_CLOTH_WORDS_RU,
+    + '|(?:снял|сняла|стянул|сбросил|скинул|сдернул|сдёрнул|спустил|расстегнул|распахнул|надел|натянул|накинул|набросил|облачил|переобул|разул)[а-яё]*(?:\\s+[а-яё]+){0,3}?\\s+' + NNB_CLOTH_WORDS_RU
+    // или «в её лавандовом платье», «в чужой рубашке», «в новом костюме»: герой в чужой или новой одежде
+    + '|(?:^|[^а-яё])в\\s+(?:её|ее|его|чужом|чужой|чужих|новом|новой|новых)\\s+(?:[а-яё]+\\s+){0,2}' + NNB_CLOTH_WORDS_RU,
     'i');
 // Приводит одежду героя в тексте кадра/слота к запомненной. Видимость по кадру: в портрете не добавляем брюки и обувь
 // Канон-тег (zen'in naoya) тянет за собой каноничный костюм и перебивает одежду из сюжета — усиливаем вес сюжетной одежды
