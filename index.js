@@ -11783,7 +11783,9 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
     // «1girl, 1girl» (модель так пишет двоих) — это двое, а не одиночный кадр
     const hasMultiGirls = /\b([2-6]girls|multiple girls|two women|two girls)\b/i.test(cleanDesc) || (cleanDesc.match(/\b1girl\b/gi) || []).length >= 2;
     const hasMultiBoys = /\b([2-6]boys|multiple boys|two men|two boys)\b/i.test(cleanDesc) || (cleanDesc.match(/\b1boy\b/gi) || []).length >= 2;
-    const isExplicitSolo = /\bsolo\b/i.test(cleanDesc) || (hasGirls && !hasBoys && !hasMultiGirls) || (hasBoys && !hasGirls && !hasMultiBoys);
+    // два слота от модели — значит, в кадре двое, даже если у второго (чудовище, кикимора) нет «1girl/1boy»
+    const hasTwoSlots = Array.isArray(frameCharCaps) && frameCharCaps.filter(c => String(c || '').trim()).length >= 2;
+    const isExplicitSolo = !hasTwoSlots && (/\bsolo\b/i.test(cleanDesc) || (hasGirls && !hasBoys && !hasMultiGirls) || (hasBoys && !hasGirls && !hasMultiBoys));
 
     let activeCharCaps = [];
     if (!isExplicitSolo) {
@@ -12785,6 +12787,19 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     : parsedPanel.charCaptions;
                 const frameRefs = buildRefsForSingleComicFrame(refs, cleanRawFrame, cleanPanelCaps, fIdx, who);
                 let validatedFramePrompt = isNai ? validateComicFrameBeforeNai(framePrompt, frameRefs, fIdx) : framePrompt;
+                // Слоты героев не дошли до NovelAI (кадр-деталь или одиночный), а внешность из общего текста уже убрана под слоты —
+                // возвращаем приметы слотов в текст кадра, иначе рисуется незнакомец (Марен блондинкой без ушей)
+                if (isNai && (cleanPanelCaps || []).length && !(frameRefs?.charCaptions || []).length && !isDetailOrMacroPanelPrompt(cleanRawFrame)) {
+                    const have = new Set(String(validatedFramePrompt).split(/\s*,\s*/).map(t => t.trim().toLowerCase()));
+                    const back = [];
+                    (cleanPanelCaps || []).forEach(c => String(c || '').split(/\s*,\s*/).map(t => t.trim()).forEach(t => {
+                        if (t && !have.has(t.toLowerCase()) && !/^[1-6](?:girl|boy)s?$/i.test(t)) { have.add(t.toLowerCase()); back.push(t); }
+                    }));
+                    if (back.length) {
+                        validatedFramePrompt = `${String(validatedFramePrompt).replace(/[\s,]+$/, '')}, ${back.join(', ')}`;
+                        logImageDiag(`Кадр ${fIdx + 1}: слоты героев не используются — их приметы возвращены в описание кадра`, back.join(', '));
+                    }
+                }
                 if (isNai) {
                     const nameList = [...(pageCastReg || []).filter(h => !h.canon).map(h => h.name), ...((pageCastReg && pageCastReg.strangers) || [])];
                     const b4 = [validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ');
