@@ -1,0 +1,3 @@
+[["speech","Кайлар","Ты опять не спала?"],["speech","Аня","Немного. Работа."],["speech","Марта","Ужин готов!"]]
+[["thought","Аня","Он опять опаздывает"],["speech","Аня","Где ты?"],["speech","Кайлар","Уже бегу, прости"]]
+[["speech","Kylar","Stay here"],["speech","Anya","Be careful"],["narration","","Anya nodded, clutching the lantern."]]

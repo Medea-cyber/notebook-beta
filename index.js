@@ -8376,6 +8376,28 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
     const seen = new Set();
     const maxQ = Math.max(3, Math.min(4, Number(desiredCount) || 3));
 
+    // Preserve complete, verbatim model selections before fallback can merge or reattribute them.
+    const exactSource = ' ' + norm(cleanSourceForPos) + ' ';
+    const exactSelections = (llmQuotes || []).map(q => {
+        const kind = String(q?.kind || '').toLowerCase();
+        const raw = String(q?.text || '').trim();
+        if (!['speech', 'narration', 'thought'].includes(kind) || !raw) return null;
+        if (!/[.!?\u2026][\u00bb\u201d"*]*$/.test(raw) && norm(raw).split(/\s+/).length < 2) return null;
+        const normalized = norm(raw);
+        if (!normalized || !exactSource.includes(' ' + normalized + ' ')) return null;
+        return { panel: Number(q.panel) || 0, kind, speaker: kind === 'narration' ? '' : String(q.speaker || '').trim(), text: kind === 'narration' ? raw : nnbCleanQuoteText(raw, kind) };
+    });
+    // Нашлись все реплики модели или все, кроме одной: оставляем их в своих кадрах. Кадр без найденной реплики лучше
+    // оставить без облачка, чем отдать запасному пути, который склеивает абзацы и угадывает говорящего
+    {
+        const found = exactSelections.map((q, i) => q ? { ...q, panel: q.panel || i + 1 } : null).filter(Boolean);
+        const uniq = new Set(found.map(q => norm(q.text))).size === found.length;
+        if (found.length && uniq && found.length >= Math.max(1, Math.min(maxQ, exactSelections.length) - 1)) {
+            if (found.length < exactSelections.length) logImageDiag(`💬 Реплик модели найдено в тексте ${found.length} из ${exactSelections.length}: ненайденную не подставляю наугад`);
+            return found.slice(0, maxQ);
+        }
+    }
+
     const isSubsequenceMatch = (wordsA, wordsB) => {
         if (!wordsA.length || !wordsB.length) return false;
         const setB = new Set(wordsB);
