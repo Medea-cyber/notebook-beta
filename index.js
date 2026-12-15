@@ -10159,6 +10159,15 @@ IMPORTANT RULES:
 Output ONLY one line of English tags, comma-separated, no explanations.]`;
 }
 
+function buildHeroOutfitPrompt(n) {
+    const cObj = ctx();
+    const rawDesc = n.isMainChar && cObj.characterId !== undefined && cObj.characters?.[cObj.characterId]?.description
+        ? cObj.substituteParams(String(cObj.characters[cObj.characterId].description)).slice(0, 1500)
+        : '';
+    return `[OOC: What does the character «${n.name}» usually wear day to day? Use only what the character description says; if it says nothing about clothes, pick plain clothes that fit the setting and the character.
+About the character: ${n.card || ''} ${rawDesc}
+Output ONLY one line of 4–7 English Danbooru clothing tags with colour and material (e.g.: dark leather armor, chainmail, grey wool cloak, brown leather boots), comma-separated, no body or face tags, no explanations.]`;
+}
 // Автоматически (один раз на героя) заполняет «Внешность (англ.)» из карточки, если поле пустое —
 // чтобы замок внешности работал без ручного заполнения (особенно для главного персонажа {{char}})
 async function nnbAutoFillCastAppearance(st, mesId, comicOpts, castNames = []) {
@@ -10202,6 +10211,23 @@ async function nnbAutoFillCastAppearance(st, mesId, comicOpts, castNames = []) {
                 logImageDiag(`🧬 Внешность «${n.name}» сохранена в карточку героя (можно поправить во вкладке «Герои»)`, tags);
             }
         }
+        // Обычная одежда героя (по карточке, один раз): без неё модель сама решает, во что он одет, и тянет одежду
+        // из прошлых сцен (Брамм на следующее утро снова был голым по пояс). Внешность «Внешность (англ.)» одежды не содержит
+        // запросы по героям идут параллельно, чтобы первая страница не ждала каждого по очереди
+        await Promise.all(heroes.map(async n => {
+            if (settings().autoAppearance === false || n.__persona || nnbIsHeroineName(n.name)) return;
+            if (String(n.outfitEn || '').trim() || n._autoOutfitTried) return;
+            if (nnbOutfitTokens(n.appearanceEn).length) return; // одежда уже есть во внешности
+            n._autoOutfitTried = true;
+            changed = true;
+            const res = await quietGenerateImagePrompt(buildHeroOutfitPrompt(n));
+            const firstLine = String(res || '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || '';
+            const tags = firstLine.replace(/^(?:TAGS|OUTFIT|CLOTHES)\s*[:：—–-]\s*/i, '').trim();
+            if (tags && !/[а-яё]/i.test(tags) && !NNB_REASONING_DETECT_RE.test(tags) && tags.length < 400 && nnbOutfitTokens(tags).length) {
+                n.outfitEn = tags;
+                logImageDiag(`👔 Обычная одежда «${n.name}» составлена по карточке (один раз)`, tags);
+            }
+        }));
         if (changed) await c.saveMetadata();
     } catch (e) { console.warn('[npc_notebook] auto appearance', e); }
 }
@@ -10395,7 +10421,7 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
             outfit = nnbOutfitTokens(outfit).join(', '); // старая память могла сохранить действие («taking off shirt») — отсеиваем
             const memToks = nnbOutfitTokens(outfit);
             const memCats = new Set(memToks.map(t => nnbClothCat(t)));
-            const cardAdd = nnbOutfitTokens(n.appearanceEn).filter(t => !memCats.has(nnbClothCat(t)) && !memToks.some(m => m.toLowerCase() === t.toLowerCase()));
+            const cardAdd = nnbOutfitTokens(`${n.appearanceEn || ''}, ${n.outfitEn || ''}`).filter(t => !memCats.has(nnbClothCat(t)) && !memToks.some(m => m.toLowerCase() === t.toLowerCase()));
             if (cardAdd.length) outfit = [outfit, ...cardAdd].filter(Boolean).join(', ');
         }
         out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit, canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
@@ -10821,6 +10847,15 @@ function nnbFramePeople(desc) {
     return out;
 }
 // Главная функция: приводит кадр к составу страницы. Возвращает { desc, caps }
+// Одежда героя закреплена и в ней есть верх, а модель сама написала «без рубашки» (по старым сценам) — убираем,
+// если на этой странице он верх не снимал и кадр не интимный (Брамм утром над картой был голым по пояс)
+function nnbDressIfLocked(text, h) {
+    const t = String(text || '');
+    if (!h || h.toplessOnPage || nnbIsNsfwActPrompt(t) || /\b(nude|naked|bath|bathing|swimming|hot spring|onsen)\b/i.test(t)) return t;
+    if (!nnbOutfitTokens(h.outfit).some(x => ['top', 'dress', 'outer'].includes(nnbClothCat(x)))) return t;
+    if ((h.removed || []).some(r => ['top', 'dress'].includes(r?.cat))) return t;
+    return t.split(/\s*,\s*/).filter(x => !/^(shirtless|topless|topless male|bare torso|bare chest|no shirt|bare upper body)$/i.test(x.trim())).join(', ');
+}
 // Герой снял верх на этой странице, а в кадре одежды сверху нет — пишем это явно
 function nnbToplessIfRemoved(text, h) {
     const t = String(text || '');
@@ -10856,7 +10891,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (h && !(h.outfit && lockClothes)) out = nnbDropRemovedClothes(out, h.removed);
             if (h) out = nnbToplessIfRemoved(out, h);
             if (h && h.outfit && lockClothes) {
-                out = nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null, !!h.full);
+                out = nnbDressIfLocked(nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null, !!h.full), h);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(out)) out = nnbWeightOutfitAgainstCanon(out, h.outfit);
             }
             return st ? nnbStripForeignCanonFromSlot(out, st) : out;
@@ -10932,7 +10967,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const before = d;
             if (h.ident.length) d = nnbApplyIdentityLock(d, h);
             if (h.outfit && lockClothes) {
-                d = nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null, !!h.full);
+                d = nnbDressIfLocked(nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null, !!h.full), h);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(d)) d = nnbWeightOutfitAgainstCanon(d, h.outfit);
             } else d = nnbDropRemovedClothes(d, h.removed); // одежду не держим (раздевается по тексту), но снятое раньше не возвращаем
             d = nnbToplessIfRemoved(d, h);
@@ -10963,8 +10998,8 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
 
 // ================= Одежда героев: память в чате + проверка в каждом кадре =================
 const NNB_CLOTH_CATS = {
-    outer: /\b(coat|jacket|cardigan|blazer|parka|hoodie|cloak|trench|windbreaker|overcoat)\b/i,
-    top: /\b(shirt|blouse|sweater|t-shirt|tank top|camisole|crop top|turtleneck|polo|hospital gown|tunic)\b/i,
+    outer: /\b(coat|jacket|cardigan|blazer|parka|hoodie|cloak|trench|windbreaker|overcoat|cape|mantle|poncho)\b/i,
+    top: /\b(shirt|blouse|sweater|t-shirt|tank top|camisole|crop top|turtleneck|polo|hospital gown|tunic|armou?r|chainmail|chain mail|mail armou?r|breastplate|cuirass|gambeson|doublet|jerkin|hauberk|vest)\b/i,
     bottom: /\b(skirt|trousers|pants|jeans|shorts|leggings|slacks)\b/i,
     dress: /\b(dress|sundress|robe|bathrobe|kimono|yukata|bodysuit|swimsuit|one-piece|bikini|monokini|pajamas|nightgown|jumpsuit|overalls)\b/i,
     shoes: /\b(shoes|boots|heels|high heels|pumps|stilettos?|sneakers|flip-flops|sandals|slippers|loafers|barefoot)\b/i,
@@ -11095,7 +11130,7 @@ function nnbHeroOutfitMemory(st) {
     const today = st.time?.date || '';
     const out = {};
     for (const [k, v] of Object.entries(st.heroOutfits)) {
-        if (!v?.en) continue;
+        if (!v?.en || !nnbOutfitTokens(v.en).length) continue; // в памяти только действие («taking off shirt») — памяти нет
         if (nnbIsHeroineName(v.name || k)) continue;
         if (today && v.date && v.date !== today) continue; // новый день — одежда могла смениться
         out[v.name || k] = v.en;
