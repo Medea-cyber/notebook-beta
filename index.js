@@ -8099,7 +8099,7 @@ const NNB_RU_CLOTH = [
     ['сарафан', 'dress', 'pinafore dress'], ['плать', 'dress', 'dress'], ['пижам', 'dress', 'pajamas'], ['купальник', 'dress', 'swimsuit'],
     ['туфл', 'shoes', 'shoes'], ['ботин', 'shoes', 'boots'], ['сапог', 'shoes', 'boots'], ['кед', 'shoes', 'sneakers'], ['кроссовк', 'shoes', 'sneakers'],
     ['шарф', 'neck', 'scarf'], ['галстук', 'neck', 'necktie'],
-    ['накидк', 'outer', 'cloak'], ['мантию', 'outer', 'cloak'], ['мантия', 'outer', 'cloak'], ['мантии', 'outer', 'cloak'], ['капюшон', 'outer', 'hood'],
+    ['накидк', 'outer', 'cloak'], ['мантию', 'outer', 'cloak'], ['мантия', 'outer', 'cloak'], ['мантии', 'outer', 'cloak'],
 ];
 const NNB_RU_CLOTH_ADJ = [
     // цвет
