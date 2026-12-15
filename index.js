@@ -10108,7 +10108,9 @@ function nnbApplyIdentityLock(text, hero) {
         return true;
     });
     const low = parts.join(', ').toLowerCase();
-    const add = hero.ident.filter(x => !low.includes(x.toLowerCase()));
+    // в интимном кадре прикрытия из внешности («algae covering breasts») не добавляем
+    const nsfw = nnbIsNsfwActPrompt(low) || /\b(nude|naked|topless)\b/.test(low);
+    const add = hero.ident.filter(x => !low.includes(x.toLowerCase()) && !(nsfw && /\b(covering|covered|censor\w*)\b/i.test(x)));
     return [...parts, ...add].join(', ');
 }
 // «1girl, 1girl» → «2girls» (и так же для парней): модель иногда пишет двоих так, а Блокнот и NovelAI считают по «2girls»
@@ -10275,7 +10277,14 @@ function nnbApplyLooksPassports(st, text, cast, frameNo, captions = [], log = tr
     for (const name of candidates) {
         const entry0 = st.castLooks[String(name).trim().toLowerCase().replace(/ё/g, 'е')];
         // паспорта, записанные до фильтра, тоже чистим при подстановке
-        const entry = entry0?.passport ? { ...entry0, ident: entry0.ident.filter(t => !NNB_PASSPORT_NOT_LOOK_RE.test(t)) } : entry0;
+        let entry = entry0?.passport ? { ...entry0, ident: entry0.ident.filter(t => !NNB_PASSPORT_NOT_LOOK_RE.test(t)) } : entry0;
+        // интимный кадр: «водоросли прикрывают грудь» и прочие прикрытия не добавляем; в откровенном крупном плане без головы —
+        // только приметы тела (кожа, перепонки, чешуя), без волос, глаз и лица
+        if (entry && nnbIsNsfwActPrompt(result)) {
+            const headless = /\bhead out of frame\b/i.test(result);
+            entry = { ...entry, ident: entry.ident.filter(t => !/\b(covering|covered|censor\w*)\b/i.test(t)
+                && (!headless || (/\b(skin|webbed|scales?|scaly|tail|tattoos?|scars?|body|slime|bark|fur)\b/i.test(t) && !/\b(hair|eyes?|face|lips|ears?|horns?|sclera|necklace)\b/i.test(t)))) };
+        }
         const own = nnbNameLatinRe(name)?.test(evidence);
         const presentTags = entry.ident.filter(t => evidence.split(/\s*,\s*/).some(x => x.trim().toLowerCase() === t.toLowerCase()));
         const inferred = !named.length && candidates.length === 1 && presentTags.length >= 2;
@@ -10837,7 +10846,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (!h) continue;
             used.add(h);
             who.push(h.name);
-            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips|collarbone|neck|chest|shoulders?|back)\b/i.test(t)))
+            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips|collarbone|neck|chest|shoulders?|back|covering|covered)\b/i.test(t)))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
         if (add.length) {

@@ -44,3 +44,11 @@ setTimeout(async () => {
   const ex = cleanSingleComicPanelPrompt('[EXPLICIT] nsfw, explicit, 1boy, 1girl, hetero, sex, vaginal, penis, pussy', 1, '');
   console.log('EX:', nnbEnforcePageCastOnFrame(ex, [], r.reg, [], st, false).desc);
 }, 1500);
+setTimeout(() => {
+  const x = 'nsfw, explicit, close-up, uncensored, lower body, head out of frame, 1boy, 1girl, hetero, sex, Bolotnitsa, in water';
+  console.log('PASS-EX:', nnbApplyLooksPassports(st, x, ['Юрий', 'Болотница'], 2, [], false));
+  console.log('PASS-NSFW:', nnbApplyLooksPassports(st, 'nsfw, explicit, 1girl, nude, sex, Bolotnitsa, upper body', ['Болотница'], 2, [], false));
+}, 1800);
+setTimeout(() => {
+  console.log('RE:', String(nnbNameLatinRe('Болотница')), !!nnbCastLooksFor(st, 'Болотница'), !!nnbLooksCard(st, 'Болотница'));
+}, 1900);
