@@ -10024,6 +10024,8 @@ function nnbApplyIdentityLock(text, hero) {
     let parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
     const heroHair = (hero.ident.join(', ').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i')) || [])[0] || '';
     const heroEyes = (hero.ident.join(', ').match(/\b([a-z-]+)\s+eyes\b/i) || [])[1] || '';
+    // гладко выбритому модель дописывает щетину/бороду — убираем
+    if (hero.ident.some(x => /\b(clean[- ]shaven|beardless)\b/i.test(x))) parts = parts.filter(t => !/\b(stubble|beard|bearded|mustache|moustache|goatee|sideburns)\b/i.test(t) || /\bno\b/i.test(t));
     parts = parts.filter(t => {
         // чужой цвет волос/глаз в слоте этого героя — убираем (иначе рыжие волосы героини «перетекают» на него)
         if (heroHair && /\bhair\b/i.test(t) && NNB_LOCK_HAIR_COLOR_RE.test(t) && !new RegExp(`\\b${heroHair}\\b`, 'i').test(t)) return false;
@@ -10216,6 +10218,36 @@ function nnbApplyLooksPassports(st, text, cast, frameNo, captions = [], log = tr
     }
     return result;
 }
+// NovelAI не понимает «jaw-length / chin-length hair» и рисует длинные волосы: добавляем теги длины, которые он знает
+function nnbNaiHairLengthTags(text) {
+    const parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
+    if (!parts.length) return String(text || '');
+    const low = parts.map(p => p.trim().toLowerCase());
+    const has = t => low.includes(t);
+    const add = [];
+    const hairTok = re => low.some(t => re.test(t) && /\bhair\b|\bbob\b|\bcut\b/.test(t));
+    if (hairTok(/\b(jaw|chin|ear)[- ]length\b|\bbob\b|\bcropped\b/) && !low.some(t => /\b(long|medium|short)\b[^,]*\bhair\b/.test(t))) { // в общем кадре с длинноволосой не трогаем: не угадать, чьи волосы
+        add.push('short hair');
+        if (hairTok(/\b(jaw|chin)[- ]length\b|\bbob\b/) && !has('bob cut')) add.push('bob cut');
+    } else if (hairTok(/\bshoulder[- ]length\b/) && !low.some(t => /\b(long|medium|short)\b[^,]*\bhair\b/.test(t))) add.push('medium hair');
+    if (!add.length) return String(text || '');
+    const idx = low.findIndex(t => /\b(jaw|chin|ear|shoulder)[- ]length\b|\bbob\b|\bcropped\b/.test(t) && /\bhair\b|\bbob\b|\bcut\b/.test(t));
+    parts.splice(idx + 1, 0, ...add);
+    return parts.join(', ');
+}
+// Слова, которые NovelAI понимает не так: «hag» без «old woman» рисует лягушку/зверя, «no bangs» читает как «bangs»
+function nnbNaiFixLookTags(text) {
+    let parts = String(nnbNaiHairLengthTags(text)).split(/\s*,\s*/).filter(Boolean);
+    if (!parts.length) return String(text || '');
+    const low = () => parts.map(p => p.trim().toLowerCase());
+    if (low().some(t => /\b(hag|crone)\b/.test(t)) && !low().some(t => /\bold (woman|lady)\b/.test(t))) {
+        const i = low().findIndex(t => /\b(hag|crone)\b/.test(t));
+        parts.splice(i + 1, 0, 'old woman');
+    }
+    const nb = low().indexOf('no bangs');
+    if (nb >= 0 && !low().some(t => /\bbangs\b/.test(t) && t !== 'no bangs')) parts[nb] = 'forehead';
+    return parts.join(', ');
+}
 function nnbStripNameTokensForNai(text, names) {
     const res = (names || []).map(n => nnbNameLatinRe(n)).filter(Boolean);
     if (!res.length) return String(text || '');
@@ -10259,7 +10291,16 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         try { gender = guessCardGender(n, canon); } catch (e) { /* ignore */ }
         const ident = nnbIdentityTokens(n.appearanceEn);
         const outfitKey = Object.keys(outfitMap || {}).find(k => String(k).toLowerCase().replace(/ё/g, 'е') === nm);
-        out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit: outfitKey ? outfitMap[outfitKey] : '', canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
+        // Одежда из карточки героя — его обычная одежда: чего нет в памяти (там бывают только штаны из одного поста),
+        // берём из карточки, иначе модель каждый кадр придумывает своё (Юрию — бомбер с джинсами вместо худи)
+        let outfit = outfitKey ? outfitMap[outfitKey] : '';
+        if (!nnbIsHeroineName(n.name) && !n.__persona) {
+            const memToks = nnbOutfitTokens(outfit);
+            const memCats = new Set(memToks.map(t => nnbClothCat(t)));
+            const cardAdd = nnbOutfitTokens(n.appearanceEn).filter(t => !memCats.has(nnbClothCat(t)) && !memToks.some(m => m.toLowerCase() === t.toLowerCase()));
+            if (cardAdd.length) outfit = [outfit, ...cardAdd].filter(Boolean).join(', ');
+        }
+        out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit, canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
             full: nnbIsHeroineName(n.name) && !!outfitKey, // наряд из гардероба героини — целиком
             removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
     }
@@ -10313,6 +10354,22 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     const memNow = nnbHeroOutfitMemory(st);
     const outfitMap = { ...memNow, ...chapterLock };
     for (const k of Object.keys(chapterLock)) { const mk = Object.keys(memNow).find(x => x.toLowerCase() === k.toLowerCase()); if (mk && sync.changed) outfitMap[k] = memNow[mk]; }
+    // Модель промптов иногда забывает в CAST героя, который есть в тексте страницы: тогда его кадр сопоставлялся
+    // с другим героем того же пола (Ирма получала внешность Марен). Дописываем названных в тексте страницы
+    try {
+        // прямую речь не считаем: «Брамм бы не одобрил» не значит, что Брамм в кадре
+        const pageTxt0 = String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ').replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ').replace(/(^|\n)\s*[—–]\s[^—–\n]*/g, '$1').trim();
+        if (Array.isArray(cast) && cast.length && pageTxt0) {
+            const inCast = n => cast.some(x => { const c = String(typeof x === 'string' ? x : x?.name || '').toLowerCase().replace(/ё/g, 'е'); const m = String(n).toLowerCase().replace(/ё/g, 'е'); return c === m || (c.length >= 3 && m.length >= 3 && (c.includes(m) || m.includes(c))); });
+            const first = n => { const w = String(n).trim().split(/\s+/); return w.length > 1 && w[0].length >= 3 ? w[0] : ''; };
+            const added = [];
+            for (const n of nnbAllHeroNames(st)) {
+                if (!n || inCast(n)) continue;
+                if (isNameMentionedInText(n, pageTxt0) || (first(n) && isNameMentionedInText(first(n), pageTxt0))) { cast.push(n); added.push(n); }
+            }
+            if (added.length) logImageDiag(`🎭 В CAST модели не было ${added.join(', ')}, а в тексте страницы есть — добавляю`);
+        }
+    } catch (e) { /* ignore */ }
     const reg = nnbBuildPageCast(st, cast, firstPanelRaw || '', outfitMap, sync.cats);
     // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
     let clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
@@ -10320,7 +10377,8 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     // Тогда одежду отпускаем только им, а остальных держим в своей (раньше «Юрий голый по пояс» снимал замок одежды со всей страницы)
     let changers = null;
     if (clothesChange) {
-        const sents = String(comicOpts?.chunkText || '').split(/(?<=[.!?…])\s+/);
+        // служебную строку «[Date… Characters: …]» не считаем: она склеивалась с первым предложением и делала всех «переодевающимися»
+        const sents = String(comicOpts?.chunkText || '').replace(/^\s*\[[^\]\n]*\]\s*$/gm, ' ').split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim());
         const named = (h, t) => isNameMentionedInText(h.name, t) || (String(h.name).trim().includes(' ') && String(h.name).trim().split(/\s+/)[0].length >= 3 && isNameMentionedInText(String(h.name).trim().split(/\s+/)[0], t));
         const who = new Set();
         sents.forEach((t, i) => {
@@ -10341,12 +10399,30 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     try {
         const pageTxt = String(comicOpts?.chunkText || '').trim() || postFull;
         const offNow = nnbPostClothes(pageTxt, nnbAllHeroNames(st), st).filter(it => it.remove && it.hero && !it.inSpeech && it.en);
+        // Сняла вещь в одном из прошлых постов и с тех пор не надевала — тоже без неё (Марен отдала накидку Юрию,
+        // а на следующих страницах её снова рисовали в накидке). Смотрим недавние посты, последнее событие по вещи главнее
+        try {
+            const ch = ctx().chat || [];
+            let ti = Number.isInteger(mesId) ? mesId : ch.length - 1;
+            const names = nnbAllHeroNames(st);
+            const last = new Map();
+            for (let k = Math.max(0, ti - 10); k < ti; k++) {
+                const m = ch[k];
+                if (!m || m.is_system) continue;
+                if (/переодел|переоделась|надела? (?:новый|другой) (?:наряд|образ)/i.test(String(m.mes || ''))) last.clear();
+                for (const it of nnbPostClothes(String(m.mes || ''), names, st)) {
+                    if (!it.hero || !nnbIsHeroineName(it.hero) || it.inSpeech || !it.en) continue;
+                    last.set(it.en.split(' ').pop(), it);
+                }
+            }
+            for (const [sig, it] of last) if (it.remove && !offNow.some(o => o.en.split(' ').pop() === sig)) offNow.push({ ...it, earlier: true });
+        } catch (e) { /* ignore */ }
         for (const it of offNow) {
             const h = reg.find(x => nnbIsHeroineName(x.name) && nnbIsHeroineName(it.hero));
             if (!h) continue;
             const sig = it.en.split(' ').pop();
             h.removed = [...(Array.isArray(h.removed) ? h.removed : []).filter(r => (r?.sig || r) !== sig), { cat: it.cat, sig }];
-            logImageDiag(`👔 ${h.name}: на этой странице без «${sig}» (в тексте: ${it.ru}); гардероб не меняю`);
+            logImageDiag(`👔 ${h.name}: на этой странице без «${sig}» (${it.earlier ? 'сняла раньше и не надевала: ' : 'в тексте: '}${it.ru}); гардероб не меняю`);
         }
     } catch (e) { /* ignore */ }
     return { reg, clothesChange, changers };
@@ -10651,7 +10727,9 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         return { desc: nnbStripCharacterDescFromBase(d, slots), caps: slots };
     }
     const people = nnbFramePeople(d);
-    if (!people.length || headless) return { desc: d, caps: slots };
+    // Крупный план рук с «head out of frame» раньше выходил здесь без примет героя вовсе — и NovelAI дорисовывал чужое тело
+    const isHandMacro = /\b(hand focus|hands focus|foot focus|feet focus|close-up of hands?|holding hands close-up)\b/i.test(d);
+    if (!people.length || (headless && !(isHandMacro && people.length === 1))) return { desc: d, caps: slots };
     if (people.length === 1) {
         const h = nnbMatchHero(pageCast, d, people[0], panelSpeakers[0] || '', strangers);
         // Макрокадр (руки, ступни): лицо, волосы, уши и обувь сюда не дописываем, иначе NovelAI рисует портрет вместо детали.
@@ -10660,10 +10738,14 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const low = d.toLowerCase();
             const skin = (h.ident || []).filter(t => /\b(skin|tattoos?|nails?|fingertips?|fingers|claws?|scars?|freckles|stains?|rings?|bracelets?|gloves?)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|tail|cheeks?|nose|lips)\b/i.test(t));
             const sleeves = lockClothes && h.outfit ? nnbOutfitTokens(h.outfit).filter(t => ['outer', 'top', 'dress'].includes(nnbClothCat(t))).slice(0, 2).map(t => `${t} sleeve`) : [];
-            const add = [...skin, ...sleeves].filter(t => !low.includes(t.toLowerCase()));
+            // цвет волос коротким тегом: если прядь попадёт в кадр, она будет его цвета, а не чужой (беловолосая вместо Ирмы)
+            const hairCol = ((h.ident || []).join(', ').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i')) || [])[0] || '';
+            const hairTag = hairCol && !/\bhair\b/i.test(low) ? [`${hairCol.toLowerCase()} hair`] : [];
+            const headTag = !/\b(head out of frame|face out of frame|cropped head|lips|mouth|face|eyes)\b/i.test(low) ? ['head out of frame'] : [];
+            const add = [...headTag, ...skin, ...hairTag, ...sleeves].filter(t => !low.includes(t.toLowerCase()));
             if (add.length) {
                 d = d.replace(/\s*$/, '') + ', ' + add.join(', ');
-                logImageDiag(`🤚 Макрокадр рук → «${h.name}»: дописаны только кожа и рукава (без лица и волос)`, add.join(', '));
+                logImageDiag(`🤚 Макрокадр рук → «${h.name}»: дописаны кожа, цвет волос и рукава (без лица)`, add.join(', '));
             }
             return { desc: d, caps: slots };
         }
@@ -12641,6 +12723,18 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     }
                     const panelSpeakers = (Array.isArray(rawLlmQuotes) ? rawLlmQuotes : [])
                         .filter(q => Number(q?.panel) === fIdx + 1 && q?.kind !== 'narration' && q?.speaker).map(q => String(q.speaker));
+                    // Модель дала один слот (второй пустой, «CHAR2: » для чудовища): слоты NovelAI работают от двух, один выкидывался
+                    // вместе с внешностью героя (Брамм стал беловолосым незнакомцем). Один слот вливаем в основной текст кадра
+                    {
+                        const capsNow = (parsedPanel.charCaptions || []).map(c => String(c || '').trim()).filter(c => c.replace(/^[\s,]+|[\s,]+$/g, ''));
+                        if (capsNow.length === 1) {
+                            const have = new Set(String(rawFrameDesc).split(/\s*,\s*/).map(t => t.trim().toLowerCase()));
+                            const addT = capsNow[0].split(/\s*,\s*/).map(t => t.trim()).filter(t => t && !have.has(t.toLowerCase()) && !/^[1-6](?:girl|boy)s?$/i.test(t));
+                            rawFrameDesc = [String(rawFrameDesc).replace(/[\s,]+$/, ''), ...addT].filter(Boolean).join(', ');
+                            parsedPanel.charCaptions = [];
+                            logImageDiag(`Кадр ${fIdx + 1}: у модели один слот героя — вливаю его в описание кадра, чтобы внешность не потерялась`);
+                        } else if (capsNow.length !== (parsedPanel.charCaptions || []).length) parsedPanel.charCaptions = capsNow;
+                    }
                     const enforced = settings().appearanceGuard !== false
                         ? nnbEnforcePageCastOnFrame(rawFrameDesc, parsedPanel.charCaptions, pageCastReg, panelSpeakers, st, !pageClothesChange)
                         : { desc: rawFrameDesc, caps: parsedPanel.charCaptions || [] };
@@ -12702,8 +12796,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                         validatedFramePrompt = nnbApplyLooksPassports(st, validatedFramePrompt, cast, fIdx + 1, slotCaps, true, framesToDraw[fIdx]);
                         if (slotCaps.length) frameRefs.charCaptions = slotCaps.map(c => nnbApplyLooksPassports(st, c, cast, fIdx + 1, [], false));
                     }
-                    validatedFramePrompt = nnbStripNameTokensForNai(validatedFramePrompt, nameList);
-                    if (frameRefs && Array.isArray(frameRefs.charCaptions)) frameRefs.charCaptions = frameRefs.charCaptions.map(c => nnbStripNameTokensForNai(c, nameList));
+                    validatedFramePrompt = nnbNaiFixLookTags(nnbStripNameTokensForNai(validatedFramePrompt, nameList));
+                    if (frameRefs && Array.isArray(frameRefs.charCaptions)) frameRefs.charCaptions = frameRefs.charCaptions.map(c => nnbNaiFixLookTags(nnbStripNameTokensForNai(c, nameList)));
                     if ([validatedFramePrompt, ...((frameRefs && frameRefs.charCaptions) || [])].join(' | ') !== b4) logImageDiag(`Кадр ${fIdx + 1}: имена героев убраны из тегов для NovelAI (он их не знает или путает с другими персонажами)`);
                 }
                 // Для 3 кадров: 1-й landscape + 2-й и 3-й portrait; для 4 кадров (манхва 1+2+1): 1-й и 4-й landscape, 2-й и 3-й portrait

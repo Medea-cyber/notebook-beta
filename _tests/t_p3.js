@@ -33,3 +33,8 @@ console.log('neg has face:', /\bface, head\b/.test(rh.extraNeg));
 const rl = buildRefsForSingleComicFrame({ extraNeg: '' }, 'extreme close-up, lips, holding cup, head out of frame', [], 1, []);
 console.log('lips neg has face:', /\bface, head\b/.test(rl.extraNeg || ''));
 console.log('quote re:', NNB_QUOTE_LINE_RE.test('PANEL3: x\n\nQUOTE1: SPEECH | A | b'), NNB_QUOTE_LINE_RE.test('PANEL3: 1girl, solo, close-up, night, swamp camp'), NNB_QUOTE_LINE_RE.test('**QUOTE 2:** NARRATION | x'));
+console.log('hair1:', nnbNaiHairLengthTags('1girl, pale skin, jaw-length straight black hair, dark eyes'));
+console.log('hair2:', nnbNaiHairLengthTags('2girls, jaw-length straight black hair, long straight copper hair'));
+console.log('hair3:', nnbNaiHairLengthTags('1girl, short hair, chin-length hair'));
+console.log('hair4:', nnbNaiHairLengthTags('1boy, shoulder-length messy brown hair'));
+console.log('hair5:', nnbNaiHairLengthTags('1girl, long straight copper hair'));
