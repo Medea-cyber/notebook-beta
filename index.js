@@ -3579,6 +3579,30 @@ async function generateViaStandaloneTextSource(taskPrompt, maxTokens = 4096, src
 let ownPromptIsSelfContained = false;
 let ownPromptNoHistory = false;
 let nnbForceMainChat = false; // режиссёр на «основном подключении»: мимо отдельной быстрой модели блокнота
+// Таверна сама урезает запрос под «Размер контекста» подключения. Если контекст меньше, чем задание Блокнота плюс длина ответа,
+// она молча отправляет пустой запрос (messages: []), и провайдер отвечает «Bad Request». Говорим понятную причину сразу
+let nnbLastContextError = '';
+function nnbCheckMainContextFits(c, promptText, maxTokens) {
+    nnbLastContextError = '';
+    try {
+        if (c.onlineStatus === 'no_connection') {
+            nnbLastContextError = 'Таверна не подключена к модели (вверху «Подключения к API»: нажми «Подключиться»). Без подключения запрос уходит пустым';
+            throw new Error(nnbLastContextError);
+        }
+        if (c.mainApi !== 'openai') return;
+        const cs = c.chatCompletionSettings || {};
+        const ctxMax = Number(cs.openai_max_context) || 0;
+        if (!ctxMax) return;
+        const answer = Number(maxTokens) || Number(cs.openai_max_tokens) || 0;
+        const promptTok = Math.ceil(String(promptText || '').length / 3);
+        if (promptTok + answer <= ctxMax) return;
+        const need = Math.ceil((promptTok + answer) / 1024) * 1024;
+        nnbLastContextError = `в подключении Таверны «Размер контекста» ${ctxMax} токенов, а заданию Блокнота нужно около ${need} (задание ~${promptTok} + ответ до ${answer}). Таверна в таком случае отправляет пустой запрос. Увеличь «Размер контекста» в настройках ответа (значок с ползунками) хотя бы до ${Math.max(16384, need)} или подключи Блокноту отдельную модель`;
+        throw new Error(nnbLastContextError);
+    } catch (e) {
+        if (/Размер контекста|не подключена к модели/.test(String(e?.message || ''))) throw e;
+    }
+}
 async function quietGenerateOnce(prompt, maxTokens = 0) {
     const c = ctx();
     const s = settings();
@@ -3606,6 +3630,7 @@ async function quietGenerateOnce(prompt, maxTokens = 0) {
             }
         }
         const mainChatTimeoutMs = maxTokens > 4096 ? 300000 : (cleanPromptForChat.length > 20000 ? 150000 : 120000);
+        nnbCheckMainContextFits(c, cleanPromptForChat, maxTokens);
         if (fn.length === 0) {
             // responseLength — собственный лимит длины для этого запроса (иначе берётся «Длина ответа» из пресета, обычно 300–1000 токенов)
             return await withTimeout(fn(maxTokens ? { quietPrompt: cleanPromptForChat, responseLength: maxTokens } : { quietPrompt: cleanPromptForChat }), mainChatTimeoutMs, 'основное подключение чата');
@@ -9344,7 +9369,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         forcedCastLine,
         whisperLine,
         'Answer strictly by the template, no explanations:',
-        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room`,
+        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room. New people and CREATURES who act in the post (a waiter, a monster, a wolf, a demon) ARE in CAST under the name the post uses, and their key moment gets its own frame: a monster attack or a creature appearing is never skipped. Describe a creature fully in every frame from the post text (size, body, colours, eyes, distinctive parts), never as just «monster»`,
         ...(comicOpts && comicOpts.enabled && comicOpts.stripMode
             ? [
                 ...nnbPanelFormatLines(comicOpts, [
@@ -10476,6 +10501,19 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     if (!people.length || headless) return { desc: d, caps: slots };
     if (people.length === 1) {
         const h = nnbMatchHero(pageCast, d, people[0], panelSpeakers[0] || '', strangers);
+        // Макрокадр (руки, ступни): лицо, волосы, уши и обувь сюда не дописываем, иначе NovelAI рисует портрет вместо детали.
+        // Добавляем только то, что видно на руках: кожа, татуировки, ногти, рукава верхней одежды
+        if (h && /\b(hand focus|hands focus|foot focus|feet focus|close-up of hands?|holding hands close-up)\b/i.test(d)) {
+            const low = d.toLowerCase();
+            const skin = (h.ident || []).filter(t => /\b(skin|tattoos?|nails?|fingertips?|fingers|claws?|scars?|freckles|stains?|rings?|bracelets?|gloves?)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|tail|cheeks?|nose|lips)\b/i.test(t));
+            const sleeves = lockClothes && h.outfit ? nnbOutfitTokens(h.outfit).filter(t => ['outer', 'top', 'dress'].includes(nnbClothCat(t))).slice(0, 2).map(t => `${t} sleeve`) : [];
+            const add = [...skin, ...sleeves].filter(t => !low.includes(t.toLowerCase()));
+            if (add.length) {
+                d = d.replace(/\s*$/, '') + ', ' + add.join(', ');
+                logImageDiag(`🤚 Макрокадр рук → «${h.name}»: дописаны только кожа и рукава (без лица и волос)`, add.join(', '));
+            }
+            return { desc: d, caps: slots };
+        }
         if (h && (h.ident.length || h.outfit)) {
             const before = d;
             if (h.ident.length) d = nnbApplyIdentityLock(d, h);
@@ -11089,6 +11127,18 @@ function injectCardBodyFeatures(rawPromptStr, st, cast, sceneText) {
     if (!out || !st) return out;
     const pp = presentPeopleByGender(st, cast, sceneText);
     if (pp.unknown.length) return out;
+    // В CAST есть люди без карточки (новая НПС, монстр): «единственная девушка в сцене» уже не обязательно героиня.
+    // Тогда уши/хвост дописываем только в кадр, где героя видно по имени или по двум его приметам
+    const normN = x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const knownN = [...pp.boy, ...pp.girl].map(p => normN(p.name));
+    const strangersN = (cast || []).map(normN).filter(c => c && c !== '__none__' && !/^(none|нет|никого)$/.test(c)
+        && !knownN.some(k => k === c || c.split(/[\s-]+/).some(t => t.length >= 3 && k.split(/[\s-]+/).includes(t))));
+    const heroIsShown = (p, seg) => {
+        if (!strangersN.length) return true;
+        if (nnbNameLatinRe(p.name)?.test(seg)) return true;
+        const low = seg.toLowerCase();
+        return (p.sig || []).filter(t => t.split(/\s+/).length >= 2 && !NNB_BODY_FEATURE_RE.test(t) && low.includes(t)).length >= 2;
+    };
     const segs = out.split(/(\s*\|\|\s*)/);
     for (let i = 0; i < segs.length; i += 2) {
         let seg = segs[i];
@@ -11100,6 +11150,7 @@ function injectCardBodyFeatures(rawPromptStr, st, cast, sceneText) {
             const multiRe = g === 'boy' ? /\b(?:2boys|3boys|4boys|multiple boys)\b/i : /\b(?:2girls|3girls|4girls|multiple girls)\b/i;
             if (!new RegExp(`\\b${gTok}\\b`, 'i').test(seg) || multiRe.test(seg)) continue;
             if (new RegExp(`\\b${otherTok}\\b`, 'i').test(seg) && i === 0 && segs.length > 1) continue;
+            if (!heroIsShown(pp[g][0], seg)) continue;
             const low = seg.toLowerCase();
             const missing = pp[g][0].feats.filter(f => !low.includes(f.toLowerCase()));
             if (!missing.length) continue;
@@ -11722,6 +11773,17 @@ let sceneDrawing = false;
 // 📚 Один запрос на всю главу: правила и внешность героев модель читает один раз и раскладывает все страницы сразу,
 // поэтому одежда и внешность не «плывут» от страницы к странице. Потом ответ механически режется по страницам.
 // pages: [{ text, index, total }]. Возвращает массив (по страницам) { raw, layoutId } или null для страниц, которых нет в ответе
+// Ответ модели с размышлениями (Gemini, GLM, DeepSeek) может оборваться по лимиту длины посреди кадра
+// («PANEL3: 1boy, solo»). Такой кадр уходит в NovelAI без героя, и рисуется незнакомец. Считаем только полные кадры
+function nnbCompletePanelCount(text) {
+    const lines = answerLines(String(text || ''));
+    const nums = new Set();
+    for (const l of lines) {
+        const m = l.replace(/^[\s>*_#-]+/, '').match(/^(?:\d+[.)]\s*)?(?:PANEL|FRAME|КАДР|ФРЕЙМ)\s*[_#№]?\s*(\d+)\s*[:：.)—–-]?\s*(.*)$/i);
+        if (m && String(m[2] || '').replace(/\[(?:OBJECT|HANDS|DETAIL|REACTION)\]/gi, '').trim().length >= 25) nums.add(Number(m[1]));
+    }
+    return nums.size;
+}
 async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseOpts, pages) {
     const n = Array.isArray(pages) ? pages.length : 0;
     if (!st || n < 2 || !baseOpts) return null;
@@ -11738,7 +11800,8 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
         return `PAGE ${k + 1}${k === 0 ? ' (the TARGET PIECE above)' : ''}: «${String(p.text || '').trim()}»${note ? `\n${note}` : ''}`;
     });
     req += `\n\n[📚 WHOLE-CHAPTER MODE: storyboard ALL ${n} pages of this chapter in ONE answer, page by page in order. Each page has its own piece of the post below: build its PANEL and QUOTE lines ONLY from its own piece, following all the rules above. Keep every character's looks and clothes identical on all pages unless the text changes them.\n\n${pageLines.join('\n\n')}\n\nANSWER FORMAT: for every page first a line «=== PAGE k ===», then its lines exactly as in the template above (CAST:, PANEL1..PANEL${framesN}, the QUOTE lines). All ${n} pages, no other text.]`;
-    const budget = Math.min(16384, 4096 + 1400 * n);
+    // модели с размышлениями тратят на размышление 5–7 тыс. токенов ещё до ответа — даём запас (провайдер, который не примет, вернёт к 8192)
+    const budget = Math.min(32768, 8192 + 3000 * n);
     logImageDiag(`📚 Один запрос на всю главу: раскадровка ${n} стр. (задание ≈${Math.round(req.length / 3.2)} токенов, лимит ответа ${budget}), раскладки: ${layouts.map((l, k) => `стр.${k + 1} ${l || "обычная"}`).join(", ")}`);
     if (busy && !await nnbWaitNotBusy()) { logImageDiag('📚 Блокнот занят — страницы раскадрую по одной'); return null; }
     let raw = '';
@@ -11753,8 +11816,9 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
     for (let k = 1; k + 1 < parts.length; k += 2) {
         const idx = Number(parts[k]) - 1;
         const body = String(parts[k + 1] || '').trim();
-        const panels = body.split(/\r?\n/).filter(l => /^(?:\d+[.)]\s*)?(?:PANEL|FRAME|КАДР)\s*[_#№]?\s*\d/i.test(l.replace(/^[\s>*_#-]+/, ''))).length;
-        if (idx >= 0 && idx < n && !out[idx] && panels >= 2) out[idx] = { raw: body, layoutId: layouts[idx] };
+        const panels = nnbCompletePanelCount(body);
+        if (idx >= 0 && idx < n && !out[idx] && panels >= framesN) out[idx] = { raw: body, layoutId: layouts[idx] };
+        else if (idx >= 0 && idx < n && !out[idx]) logImageDiag(`📚 Страница ${idx + 1} в общем ответе неполная (полных кадров ${panels} из ${framesN}, ответ оборвался) — раскадрую её отдельно`);
     }
     const okN = out.filter(Boolean).length;
     logImageDiag(okN === n
@@ -11830,6 +11894,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             const basePromptReq = scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
             let raw = '';
             let lastWasEmpty = false;
+            let lastWasCut = false;
             let lastHadNoPanels = false;
             let busySkips = 0;
             if (preparedRaw) {
@@ -11842,7 +11907,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 if (attempt > 1 && lastHadNoPanels) req = `${basePromptReq}\n\n[IMPORTANT: your previous reply had no PANEL lines. Output the storyboard RIGHT AWAY in the required format: CAST:, then PANEL1:, PANEL2:, PANEL3: (PANEL4: if 4 frames are requested), each with English comma-separated tags, then the QUOTE lines. No reasoning, no explanations.]`;
                 else if (attempt > 1 && !lastWasEmpty) req = `${basePromptReq}\n\n[IMPORTANT: last time your reply contained reasoning. Don't reason or explain — output the finished lines in the required format RIGHT AWAY; PANEL/SCENE lines contain only English comma-separated tags.]`;
                 // пустой ответ — чаще всего размышление модели съело лимит длины: даём больше места
-                const budget = lastWasEmpty ? 8192 : 4096;
+                const budget = lastWasCut ? 16384 : (lastWasEmpty ? 12288 : 8192);
                 // после пустого ответа основное подключение уже пробовало и с историей, и без — дальше сразу без истории
                 if (lastWasEmpty && !settings().imgPromptSource) req = SELF_CONTAINED_PROMPT_MARKER + req;
                 if (busy) {
@@ -11867,6 +11932,13 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 }
                 lastPromptRaw = raw;
                 lastWasEmpty = !String(raw || '').trim();
+                const wantPanels = (isComicMode && comicOpts.stripMode && !['webtoon', 'yonkoma'].includes(String(comicOpts.styleId || ''))) ? (Number(comicOpts.framesPerPage) === 4 ? 4 : 3) : 0;
+                const gotPanels = wantPanels ? nnbCompletePanelCount(raw) : 0;
+                lastWasCut = !lastWasEmpty && wantPanels > 0 && gotPanels >= 1 && gotPanels < wantPanels;
+                if (lastWasCut && attempt < 3 && !nnbStopActive()) {
+                    logImageDiag(`🔁 Ответ модели промптов оборвался: полных кадров ${gotPanels} из ${wantPanels} (размышление съело лимит длины) — запрашиваю заново с бо́льшим лимитом (попытка ${attempt + 1}/3)`, String(raw).slice(-300));
+                    continue;
+                }
                 if (!lastWasEmpty && !nnbPromptAnswerHasReasoning(raw, isComicMode)) break;
                 if (attempt === 3 || nnbStopActive()) break;
                 if (lastWasEmpty) {
@@ -11991,6 +12063,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     }
                 });
             }
+            if (!desc && lastWasEmpty && nnbLastContextError) throw new Error(nnbLastContextError);
             if (!desc && lastWasEmpty) throw new Error('модель промптов три раза подряд вернула пустой ответ — похоже, API отклоняет запрос; точный текст ошибки виден в консоли Таверны');
             if (!desc) throw new Error('модель не описала сцену (в ответе нет строки SCENE) — открой лог диагностики в настройках блокнота');
         }
@@ -13365,6 +13438,7 @@ async function showScenePopup(mesId, forceAsk = false) {
                     pageRes = await drawScene(null, mesId, camMode, null, forcedCast, whisper, chunkComicOpts);
                     if (ctx().chatId !== startChatId) return;
                     if (pageRes?.url || NNB_STOP.epoch !== stopEpoch0) break;
+                    if (nnbLastContextError) break; // повтор не поможет: мал «Размер контекста» подключения
                     if (pageAttempt < 4) {
                         const waitSec = 5 + pageAttempt * 2;
                         toastr.warning(`⏳ Ключ был занят на странице ${i + 1} из ${chunks.length} — ждём ${waitSec} сек. и повторяем эту страницу…`, '🔄 Очередь страниц манхвы', { timeOut: waitSec * 1000 });
