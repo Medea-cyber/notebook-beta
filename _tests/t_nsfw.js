@@ -31,3 +31,8 @@ setTimeout(async () => {
   r.reg.forEach(h => console.log('REG', h.name, h.gender, (h.ident || []).filter(t => /tail|skin|scar|tattoo|muscular/.test(t)).join('; ')));
   console.log('MATCH boy:', nnbMatchHero(r.reg, 'nsfw, 1boy, 1girl, sex', 'boy', '', [])?.name);
 }, 800);
+setTimeout(async () => {
+  const r = await nnbPreparePageCast(st, 16, { chunkText: chat[16].rows ? '' : chat[16].mes.replace(/\n/g, ' ') }, ['Марен Дикая', 'Брамм'], '');
+  const f1 = 'tall panel, 1girl, Maren Wild, solo, full body, standing, fox ears, fitted dark green linen tunic, laced front, brown suede fitted pants, grey-green wool moss-textured cloak, wooden wolf skull brooch, arms crossed';
+  console.log('F1OUT:', nnbEnforcePageCastOnFrame(f1, [], r.reg, [], st, !r.clothesChange).desc);
+}, 1200);

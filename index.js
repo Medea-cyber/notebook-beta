@@ -8156,13 +8156,43 @@ function nnbPostClothes(postText, names, st) {
     }
     return out;
 }
-// Убирает прямую речь: «…», “…”, "…" и в строках диалога «— речь, — автор. — речь» — чётные куски после тире
+// Убирает прямую речь: «…», “…”, "…" и диалог через тире («— речь, — автор. — речь»), в том числе когда строки текста
+// склеены в одну (так хранится текст страницы комикса)
 function nnbStripRuSpeech(text) {
-    return String(text || '').replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ').split('\n').map(line => {
-        if (!/^\s*[—–-]\s/.test(line)) return line;
-        const parts = line.replace(/^\s*[—–-]\s*/, '').split(/\s[—–]\s/);
-        return parts.filter((_, i) => i % 2 === 1).join(' ');
-    }).join('\n');
+    const t = String(text || '').replace(/«[^»]*»|“[^”]*”|"[^"\n]*"/g, ' ');
+    const sp = c => c === ' ' || c === '\u00a0';
+    const isDash = k => (t[k] === '—' || t[k] === '–') && sp(t[k + 1] || '');
+    const nextLetter = k => { let m = k; while (m < t.length && sp(t[m])) m++; return t[m] || ''; };
+    let out = '';
+    let speech = false;
+    for (let i = 0; i < t.length;) {
+        if (!speech) {
+            if (isDash(i)) {
+                const prev = t.slice(0, i).replace(/[ \u00a0]+$/, '');
+                if (!prev || /[\n.!?…:]$/.test(prev)) { speech = true; i += 2; continue; }
+            }
+            out += t[i++];
+            continue;
+        }
+        if (t[i] === '\n') { speech = false; out += '\n'; i++; continue; }
+        // «…, — сказала она»: после тире со строчной буквы идут слова автора
+        if (isDash(i) && sp(t[i - 1] || '')) {
+            const prevC = t.slice(0, i).replace(/[ \u00a0]+$/, '').slice(-1);
+            if (/[,!?….]/.test(prevC) && /[a-zа-яё]/.test(nextLetter(i + 2))) { speech = false; out += ' '; i += 2; continue; }
+        }
+        // конец предложения речи, дальше не тире — снова повествование
+        if (/[.!?…]/.test(t[i])) {
+            let k = i + 1;
+            while (k < t.length && /[.!?…]/.test(t[k])) k++;
+            if (k >= t.length || sp(t[k])) {
+                let m = k;
+                while (m < t.length && sp(t[m])) m++;
+                if (!isDash(m)) { speech = false; out += ' '; i = k; continue; }
+            }
+        }
+        i++;
+    }
+    return out;
 }
 function nnbAllHeroNames(st) {
     const out = [];
@@ -9415,7 +9445,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
                 'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
                 ...nnbPanelFormatLines(comicOpts, [
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
-                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), or [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures). or [EXPLICIT] (18+ only, when the post describes the sex act itself: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
+                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only; if this part of the post describes the sex act itself, PANEL2 MUST be [EXPLICIT], not hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 ...(Number(comicOpts.framesPerPage) === 4 ? ['PANEL4: full English prompt of frame 4 (the final moment of the passage for QUOTE4, 1–2 characters, an expressive emotion or gesture)'] : []),
                 ]),
@@ -10746,6 +10776,12 @@ function nnbFramePeople(desc) {
     return out;
 }
 // Главная функция: приводит кадр к составу страницы. Возвращает { desc, caps }
+// Убирает из текста кадра вещи, которые герой снял (h.removed: [{cat, sig}])
+function nnbDropRemovedClothes(text, removed) {
+    if (!Array.isArray(removed) || !removed.length) return String(text || '');
+    const isRemoved = t => removed.some(r => { const sig = (r && r.sig) || r; return sig && new RegExp(`\\b${sig}s?\\b`, 'i').test(t) && nnbClothCat(t) && (!r.cat || nnbClothCat(t) === r.cat); });
+    return String(text || '').split(/\s*,\s*/).filter(t => t && !isRemoved(t)).join(', ');
+}
 function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st = null, lockClothes = true) {
     let d = nnbDropRemovedItemTags(desc);
     let slots = Array.isArray(caps) ? caps.filter(Boolean).map(c => nnbDropRemovedItemTags(c)) : [];
@@ -10761,6 +10797,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), cap, g, '', strangers);
             if (h) used.add(h);
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
+            if (h && !(h.outfit && lockClothes)) out = nnbDropRemovedClothes(out, h.removed);
             if (h && h.outfit && lockClothes) {
                 out = nnbApplyOutfitLock(out, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(out)) out = nnbWeightOutfitAgainstCanon(out, h.outfit);
@@ -10821,7 +10858,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (h.outfit && lockClothes) {
                 d = nnbApplyOutfitLock(d, h.outfit, h.postCats || null, h.removed || null, !!h.full);
                 if (h.canon && new RegExp(`\\b${h.canon.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(d)) d = nnbWeightOutfitAgainstCanon(d, h.outfit);
-            }
+            } else d = nnbDropRemovedClothes(d, h.removed); // одежду не держим (раздевается по тексту), но снятое раньше не возвращаем
             if (d !== before) logImageDiag(`🧬 Кадр с одним героем → «${h.name}»: внешность и одежда сверены`, d.slice(-220));
         }
         return { desc: d, caps: slots };
