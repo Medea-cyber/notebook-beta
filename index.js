@@ -10845,6 +10845,8 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), cap, g, '', strangers);
             if (h) used.add(h);
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
+            // слот без счёта («CHAR2: tall, adult woman, pale green skin…» у болотницы): NovelAI нужен 1girl/1boy
+            if (h && (h.gender === 'girl' || h.gender === 'boy') && !/\b([1-6](?:girl|boy)s?|other|no humans)\b/i.test(out)) out = `1${h.gender}, ${out}`;
             if (h && !(h.outfit && lockClothes)) out = nnbDropRemovedClothes(out, h.removed);
             if (h) out = nnbToplessIfRemoved(out, h);
             if (h && h.outfit && lockClothes) {
