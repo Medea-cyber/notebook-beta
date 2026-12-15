@@ -9842,6 +9842,12 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
             saveSettings();
         });
         comicBox.append(batchRow);
+        const softRow = $(`<label class="checkbox_label" style="margin:0 0 8px 0; font-size:0.84em;" title="Модель, которая составляет кадры, не видит откровенных предложений поста: вместо них метка «Интимная близость №N» с позой. Откровенный кадр Блокнот собирает сам по своему словарю (акт, поза, одежда). Модели не от чего отказываться."><input type="checkbox"> 🛡 Откровенные сцены: модели — смягчённый текст, откровенный кадр Блокнот собирает сам</label>`);
+        softRow.find('input').prop('checked', settings().nsfwSoftWriter !== false).on('change', function () {
+            settings().nsfwSoftWriter = $(this).prop('checked');
+            saveSettings();
+        });
+        comicBox.append(softRow);
 
         const chunkRow = $('<div style="margin-bottom:8px; font-size:0.84em;"></div>');
         const chunkHead = $('<div style="font-weight:600; margin-bottom:3px;"></div>');
@@ -10631,6 +10637,150 @@ const NNB_PAGE_LAYOUT_NAMES = [
 // Раскладка для страницы: выбранная в настройках (если подходит по числу кадров), иначе не та же, что в прошлый раз в этом чате
 // Текст страницы описывает сам акт: откровенный кадр не должен попасть в узкую полосу (там его обрезает до неузнаваемости)
 const NNB_RU_SEX_ACT_RE = /(вход(ил|ит)\s+в\s+неё|вош[её]л\s+в\s+неё|в\s+неё,|взял\s+её|опустилась\s+на\s+него|оседлал[аи]?|языком|минет|член|кончи(л|ла|ть)|оргазм|трахал|двигал(ся|ась)\s+(в\s+ней|на\s+нём)|ласкал[аи]?\s+(её|его)\s+(языком|ртом)|взяла\s+его\s+в\s+рот)/i;
+// ===== 🛡 Откровенное без модели промптов: она видит смягчённый текст и метки «Интимная близость №N», откровенный кадр Блокнот собирает сам по словарю =====
+function nnbRuNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
+// предложение откровенное — модели его не показываем (проверка по тексту в нижнем регистре, ё → е)
+const NNB_RU_EXPLICIT_SENT_RE = /((?<![а-я])член(?![а-я]*\s+(?:отряда|семьи|команды|совета|гильдии|экипажа|клана|общества|ордена|стаи|братства))|(?<![а-я])ху[йяе]|мошонк|(?<![а-я])яичк|клитор|вагин|влагалищ|(?<![а-я])киск[аеиуо]|\bлон[оау]\b|\bлоне\b|промежност|половы[а-я]*\s+губ|(?<![а-я])сосок(?![а-я])|(?<![а-я])соск(?:и|ов|ами|ам|ах|а|у|ом)(?![а-я])|(?<![а-я])анус|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|(?<![а-я])кончи(?:л|ла|ли|ть|т)|оргазм|сперм|(?<![а-я])минет|(?<![а-я])отсос|сосал[а-я]*\s+(?:его|член)|(?<![а-я])куни(?!ц)|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|опустилась\s+на\s+него|взял[а-я]*\s+(?:ее|его)\s+(?:\S+\s+)?сзади|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|языком\s+(?:между|снизу|по\s+(?:ее|его)|в\s+ней)|провел[а-я]*\s+языком|ласкал[а-я]*\s+(?:ее|его)\s+(?:языком|ртом|губами)|лизал[а-я]*\s+(?:ее|ей|его)|раздвинул[а-я]*\s+(?:ей\s+|ее\s+|свои\s+)?(?:ноги|бедра|колени)|эрекци|стояк|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/;
+// акты: по ним выбираются теги откровенного кадра и мягкая подпись для модели
+const NNB_INTIMATE_ACTS = [
+    { id: 'fellatio', re: /((?<![а-я])минет|(?<![а-я])отсос|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|сосал[а-я]*\s+(?:его|член)|губами\s+(?:по\s+)?член|провел[а-я]*\s+языком\s+снизу)/, tags: 'hetero, fellatio, oral, penis', soft: 'она стоит на коленях перед ним, склонившись к нему' },
+    { id: 'cunnilingus', re: /((?<![а-я])куни(?!ц)|лизал[а-я]*\s+(?:ее|ей)|ласкал[а-я]*\s+ее\s+(?:языком|ртом|губами)|языком\s+(?:между|в\s+ней|по\s+ее)|прижался\s+губами\s+к\s+(?:ее\s+)?(?:лону|киске|промежност|внутренней\s+стороне\s+бедра))/, tags: 'hetero, cunnilingus, oral, pussy, licking', soft: 'он на коленях перед ней, склонившись к её бёдрам' },
+    { id: 'handjob', re: /((?:рукой|ладонью|пальцами)\s+[^.!?]{0,25}член|обхватил[а-я]*\s+[^.!?]{0,12}член|дрочил)/, tags: 'hetero, handjob, penis', soft: 'она ласкает его рукой' },
+    { id: 'fingering', re: /(пальц[а-я]*\s+(?:в\s+ней|в\s+нее|внутр)|ввел[а-я]*\s+[^.!?]{0,15}пальц)/, tags: 'hetero, fingering, pussy', soft: 'он ласкает её рукой' },
+    { id: 'anal', re: /((?<![а-я])анал|\bв\s+(?:ее\s+)?(?:зад\b|попк|анус))/, tags: 'hetero, anal, penis, ass', soft: 'они близки, он сзади' },
+    { id: 'sex', re: /(вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
+];
+function nnbRuIsExplicit(norm) { return NNB_RU_EXPLICIT_SENT_RE.test(norm) || nnbIntimateActsIn(norm).length > 0; }
+function nnbIntimateActsIn(textNorm) {
+    const t = String(textNorm || '');
+    return NNB_INTIMATE_ACTS.filter(a => a.re.test(t));
+}
+// позы и одежда для акта «sex» и для любого откровенного кадра (по тексту группы; одежду и позу ищем и в соседних предложениях страницы)
+function nnbIntimatePose(groupNorm, pageNorm) {
+    const g = String(groupNorm || ''); const p = `${g} ${pageNorm || ''}`;
+    const out = []; let soft = '';
+    const behind = /(сзади|раком|на\s+четвереньк|по-собачьи)/.test(g);
+    const standing = /(стоя\b|прижима[а-я]*\s+к\s+(?:сосне|стене|дереву|стволу|двери|скале)|прижал[а-я]*\s+(?:ее\s+)?к\s+(?:сосне|стене|дереву|стволу|двери|скале)|у\s+(?:сосны|стены|дерева)|уперлась\s+ладонями\s+в\s+(?:шершавую\s+)?(?:кору|стену|ствол))/.test(p);
+    const cowgirl = /(оседлал|опустилась\s+на\s+него|сверху|на\s+нем\b|насадилась)/.test(g);
+    const sitting = /(сидела\s+на\s+(?:краю|камне|бревне|коленях)|на\s+коленях\s+у\s+него|посадил[а-я]*\s+(?:ее\s+)?на)/.test(g);
+    const spoon = /(на\s+боку|лежа\s+сзади)/.test(g);
+    const missionary = /(опустил[а-я]*\s+(?:ее\s+)?на|лег\s+на\s+нее|навис|под\s+ним|на\s+спин)/.test(p);
+    if (spoon) { out.push('spooning, sex from behind, lying on side'); soft = 'они лежат на боку, он прижимается к ней сзади'; }
+    else if (behind && standing) { out.push('standing sex, sex from behind'); soft = 'он стоит вплотную позади неё'; }
+    else if (behind) { out.push('sex from behind, doggystyle'); soft = 'он позади неё'; }
+    else if (cowgirl) { out.push('cowgirl position, girl on top, straddling'); soft = 'она сидит на нём верхом, лицом к нему'; }
+    else if (sitting) { out.push('sitting, spread legs, sex from front'); soft = 'она сидит, он стоит вплотную перед ней'; }
+    else if (standing) { out.push('standing sex'); soft = 'они стоят вплотную'; }
+    else if (missionary) { out.push('missionary, lying, on back'); soft = 'она лежит, он над ней'; }
+    if (/(сосне|сосны|дереву|дерева|стволу|ствол\b|кору)/.test(p) && (standing || behind)) out.push('against tree');
+    else if (/(стене|стены)/.test(p) && (standing || behind)) out.push('against wall');
+    if (/(закинул[а-я]*\s+(?:ее\s+)?ног[а-я]*\s+(?:себе\s+)?на\s+плеч|ног[а-я]*\s+(?:у\s+него\s+)?на\s+(?:его\s+)?плеч)/.test(p)) out.push('leg over shoulder');
+    if (/((?:обвила|обхватила)\s+(?:его\s+)?(?:ногами|бедрами)|ноги\s+(?:вокруг|на)\s+его\s+(?:талии|поясниц))/.test(p)) out.push('legs wrapped around waist');
+    if (/(держал[а-я]*\s+(?:ее\s+)?за\s+бедр|держал[а-я]*\s+ее\s+бедра)/.test(g)) out.push('hands on hips');
+    const garment = (s) => (/туник/.test(s) ? 'tunic' : /юбк|подол/.test(s) ? 'skirt' : /плать/.test(s) ? 'dress' : /рубах|рубашк/.test(s) ? 'shirt' : '');
+    const keep = p.match(/не\s+снимая\s+(\S+)/) || p.match(/(?:задрал[а-я]*|задрав|подняв|подняла)\s+(?:ей\s+|себе\s+)?(тунику|юбку|подол|платье|рубаху|рубашку)/);
+    if (keep && garment(keep[1])) out.push(`clothed sex, ${garment(keep[1])} lifted`);
+    if (/(спустил[а-я]*\s+(?:ей\s+|ее\s+|ему\s+|свои\s+|его\s+)?штаны|стянул[а-я]*\s+(?:с\s+нее\s+|с\s+него\s+|его\s+|ее\s+)?(?:кожаные\s+)?штаны|штаны\s+до\s+колен)/.test(p)) out.push('pants down');
+    if (/(кончил[а-я]*\s+(?:в\s+нее|внутрь)|излился\s+в\s+нее)/.test(g)) out.push('cum in pussy');
+    else if (/кончил[а-я]*\s+(?:ей\s+)?на\b/.test(g)) out.push('cum on body');
+    return { tags: out, soft };
+}
+// номер метки → теги откровенного кадра (номера сквозные, чтобы главы и перезапросы страниц не путали метки)
+const nnbIntimateMarks = new Map();
+let nnbIntimateMarkSeq = 0;
+function nnbIntimateTagsFor(groupNorm, pageNorm) {
+    const acts = nnbIntimateActsIn(groupNorm);
+    const main = acts.find(a => a.id === 'sex') || acts[0] || null;
+    const pose = nnbIntimatePose(groupNorm, pageNorm);
+    // оральное с позой «сзади/сверху» не путаем: поза только для проникающего
+    const poseTags = main && main.id === 'sex' ? pose.tags : pose.tags.filter(t => !/(sex from behind|doggystyle|cowgirl|girl on top|missionary|standing sex|spooning|sex from front|clothed sex)/.test(t));
+    const tags = [main ? main.tags : '', ...poseTags].filter(Boolean).join(', ');
+    const soft = main ? ((main.id === 'sex' && pose.soft) ? pose.soft : main.soft) : '';
+    return { act: main ? main.id : '', tags, soft };
+}
+function nnbSoftenRuText(text) {
+    const src = String(text || '');
+    const pieces = src.match(/[^.!?…\n]+(?:[.!?…]+[»"”)]*)?|\n+|[.!?…]+/g) || [src];
+    const groups = [];
+    let out = '';
+    let cur = null;
+    let pos = 0;
+    for (const piece of pieces) {
+        const piecePos = pos; pos += piece.length;
+        const norm = nnbRuNorm(piece);
+        if (/^\s*$/.test(piece) || !nnbRuIsExplicit(norm)) {
+            if (cur && /^\n+$/.test(piece)) { out += piece; continue; }
+            cur = null; out += piece; continue;
+        }
+        const acts = nnbIntimateActsIn(norm).map(a => a.id);
+        // соседние откровенные предложения склеиваем в одну метку, пока не сменился акт (оральный → верхом — две метки)
+        if (cur && (!acts.length || !cur.acts.length || acts.some(a => cur.acts.includes(a)))) {
+            cur.text += piece; cur.end = pos; acts.forEach(a => { if (!cur.acts.includes(a)) cur.acts.push(a); });
+            continue;
+        }
+        cur = { text: piece, acts: [...acts], start: piecePos, end: pos };
+        groups.push(cur);
+        out += `\u0000${groups.length - 1}\u0000`;
+    }
+    const marks = [];
+    out = out.replace(/\u0000(\d+)\u0000/g, (m, k) => {
+        const g = groups[Number(k)];
+        const info = nnbIntimateTagsFor(nnbRuNorm(g.text), nnbRuNorm(src.slice(Math.max(0, g.start - 500), g.end + 300)));
+        const n = ++nnbIntimateMarkSeq;
+        nnbIntimateMarks.set(n, { ...info, text: g.text.trim() });
+        if (nnbIntimateMarks.size > 300) nnbIntimateMarks.delete(nnbIntimateMarks.keys().next().value);
+        marks.push({ n, ...info });
+        return `(Интимная близость №${n}${info.soft ? `: ${info.soft}` : ''}.) `;
+    });
+    return { text: out, marks };
+}
+// английские откровенные теги (из прошлых кадров, памяти одежды) модели тоже не показываем
+const NNB_EN_EXPLICIT_TOKEN_RE = /\b(?:nsfw|explicit|uncensored|hetero|sex from behind|sex from front|standing sex|sex|vaginal|anal|penis|pussy|vagina|clitoris|labia|penetration|fellatio|blowjob|cunnilingus|handjob|fingering|paizuri|deepthroat|irrumatio|cum in pussy|cum on body|cum|ejaculation|erection|testicles|nipples|areolae|cowgirl position|girl on top|doggystyle|missionary|spooning|clothed sex|penis in mouth|head between thighs|licking|connected bodies|anatomically correct)\b\s*,?\s*/gi;
+const NNB_INTIMATE_PANEL_TYPE = '[INTIMATE N] (for the intimate moment marked «(Интимная близость №N…)» in the text: write "[INTIMATE N]" with that number, then ONLY the place, time of day and light, nothing else — the Notebook draws this frame itself)';
+const NNB_INTIMATE_RULE = 'INTIMATE RULE: if the passage contains a moment marked «(Интимная близость №N…)», exactly ONE frame of the page — the one that matches that moment (PANEL1, PANEL2, PANEL3 or PANEL4) — must start with [INTIMATE N] (with that number) followed only by the place, time and light; never put it into a thin wide strip or a tall narrow panel. The other frames show faces, kisses, embraces or undressing as usual.';
+function nnbSoftenWriterRequest(req) {
+    if (settings().nsfwSoftWriter === false) return req;
+    const s = nnbSoftenRuText(req);
+    const enHits = (String(req).match(NNB_EN_EXPLICIT_TOKEN_RE) || []).length;
+    if (!s.marks.length) return req;
+    let out = s.text
+        .replace(/\[EXPLICIT\] \(18\+ only[\s\S]*?NO \|\| CHAR slots\)/, '\u0001')
+        .replace(/^18\+ RULE:.*$/m, '\u0002');
+    if (enHits) out = out.replace(NNB_EN_EXPLICIT_TOKEN_RE, '');
+    out = out.replace('\u0001', NNB_INTIMATE_PANEL_TYPE).replace('\u0002', NNB_INTIMATE_RULE);
+    logImageDiag(`🛡 Модели промптов ушёл смягчённый текст: интимных мест ${s.marks.length} (откровенный кадр Блокнот соберёт сам), английских откровенных тегов убрано: ${enHits}`, s.marks.map(m => `№${m.n} ${m.act || '—'}: ${m.tags || '—'}`).join(' | '));
+    return out;
+}
+// ответ модели: кадр [INTIMATE N] → [EXPLICIT] с тегами из словаря; если модель кадр не отметила, а акт на странице есть — отмечаем сами
+function nnbIntimateFramesToExplicit(raw, pageText) {
+    const txt = String(raw || '');
+    if (settings().nsfwSoftWriter === false) return txt;
+    const pageNorm = nnbRuNorm(pageText);
+    const fallback = () => {
+        const sents = (String(pageText || '').match(/[^.!?…\n]+[.!?…]*/g) || []).map(nnbRuNorm).filter(x => nnbRuIsExplicit(x));
+        const withAct = sents.map(x => nnbIntimateTagsFor(x, pageNorm)).filter(x => x.act);
+        return withAct.find(x => x.act === 'sex') || withAct[0] || null;
+    };
+    let hit = 0;
+    let out = txt.replace(/\[\s*INTIMATE\s*(?:№|#|N|no\.?)?\s*(\d+)?\s*\]\s*,?\s*/gi, (m, num) => {
+        const info = (num && nnbIntimateMarks.get(Number(num))) || fallback();
+        hit++;
+        if (!info || !info.tags) return '[REACTION] ';
+        return `[EXPLICIT] nsfw, explicit, ${info.tags}, `;
+    });
+    if (hit) { logImageDiag(`🛡 Откровенный кадр собран по словарю (${hit})`, out.split('\n').filter(l => /\[EXPLICIT\]/.test(l)).join(' | ').slice(0, 500)); return out; }
+    if (/\[EXPLICIT\]/i.test(out) || !nnbRuIsExplicit(pageNorm)) return out;
+    const info = fallback();
+    if (!info || !info.tags) return out;
+    const lines = out.split('\n');
+    const isPanel = l => /^[\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d/i.test(l);
+    let idx = lines.findIndex(l => isPanel(l) && /\[REACTION\]/i.test(l));
+    if (idx < 0) { const ps = lines.map((l, i) => (isPanel(l) ? i : -1)).filter(i => i >= 0); idx = ps.length >= 2 ? ps[ps.length - 1] : -1; }
+    if (idx < 0) return out;
+    lines[idx] = lines[idx].replace(/^([\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d+\s*[:：.)—–-]?\s*)(?:\[(?:REACTION|DETAIL|HANDS|OBJECT)\]\s*)?/i, `$1[EXPLICIT] nsfw, explicit, ${info.tags}, `);
+    logImageDiag('🛡 Модель не отметила интимный кадр — отмечен сам по словарю', lines[idx].slice(0, 300));
+    return lines.join('\n');
+}
 function nnbLayoutHasStrip(l, n) {
     return nnbStitchRectsPx(l.rects, n).some(r => nnbPanelShape(r) === 'strip');
 }
@@ -12304,6 +12454,7 @@ async function nnbBatchStoryboard(st, mesId, camMode, forcedCast, whisper, baseO
     });
     req += `\n\n[📚 WHOLE-CHAPTER MODE: storyboard ALL ${n} pages of this chapter in ONE answer, page by page in order. Each page has its own piece of the post below: build its PANEL and QUOTE lines ONLY from its own piece, following all the rules above. Keep every character's looks and clothes identical on all pages unless the text changes them.\n\n${pageLines.join('\n\n')}\n\nANSWER FORMAT: for every page first a line «=== PAGE k ===», then its lines exactly as in the template above (CAST:, LOOKS: (only for characters without a reference or earlier passport), PANEL1..PANEL${framesN}, the QUOTE lines. Reuse the same LOOKS for each character across the chapter). All ${n} pages, no other text.]`;
     // модели с размышлениями тратят на размышление 5–7 тыс. токенов ещё до ответа — даём запас (провайдер, который не примет, вернёт к 8192)
+    req = nnbSoftenWriterRequest(req);
     const budget = Math.min(32768, 8192 + 3000 * n);
     logImageDiag(`📚 Один запрос на всю главу: раскадровка ${n} стр. (задание ≈${Math.round(req.length / 3.2)} токенов, лимит ответа ${budget}), раскладки: ${layouts.map((l, k) => `стр.${k + 1} ${l || "обычная"}`).join(", ")}`);
     if (busy && !await nnbWaitNotBusy()) { logImageDiag('📚 Блокнот занят — страницы раскадрую по одной'); return null; }
@@ -12398,7 +12549,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const isStitchPre = settings().imageSource === 'novelai' || !settings().comicOneImage;
                 comicOpts.pageLayoutId = nnbPickPageLayout(st, nPre, isStitchPre, comicOpts.chunkText || '')?.id || '';
             }
-            const basePromptReq = scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
+            const basePromptReq = isComicMode ? nnbSoftenWriterRequest(scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts)) : scenePromptRequest(st, mesId, camMode, forcedCast, directorWhisper, comicOpts);
             let raw = '';
             let lastWasEmpty = false;
             let lastWasCut = false;
@@ -12481,6 +12632,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 toastr.warning('Модель, которая составляет кадры, отказалась от этой сцены (даже без откровенного кадра). Попробуйте другую модель промптов или перерисуйте позже.', '🎬 Сцена', { timeOut: 12000 });
                 return null;
             }
+            // 🛡 кадр [INTIMATE N] (модель видела смягчённый текст) → откровенный кадр по словарю
+            if (isComicMode && raw) raw = nnbIntimateFramesToExplicit(raw, String(comicOpts?.chunkText || ctx().chat?.[mesId]?.mes || ''));
             // 🗞 Лист одной картинкой: если модель всё же написала отдельные кадры PANEL1..N без SCENE — склеиваем их в одну раскадровку листа (иначе в NovelAI уходит только 1-й кадр)
             if (isComicMode && comicOpts && !comicOpts.stripMode && raw && !/^[\s>*_#-]*SCENE\s*[:：]/im.test(String(raw))) {
                 const panelHits = answerLines(raw).map(l => l.replace(/^[\s>*_#-]+/, '').match(/^(?:\d+[.)]\s*)?(?:PANEL|FRAME)\s*[_#№]?\s*(\d+)\s*[:：.)—–-]?\s*(.*)$/i)).filter(m => m && String(m[2] || '').trim());
