@@ -10331,6 +10331,12 @@ function nnbNaiFixLookTags(text) {
     if (nb >= 0 && !low().some(t => /\bbangs\b/.test(t) && t !== 'no bangs')) parts[nb] = 'forehead';
     return parts.join(', ');
 }
+// Слова о месте действия: по ним кадры одной страницы держат общий фон
+const NNB_SETTING_RE = /\b(swamp|marsh|bog|peat|wetland|forest|woods|jungle|river|riverbank|stream|creek|lake|pond|beach|sea|ocean|shore|coast|city|street|alley|village|town|castle|palace|throne room|tavern|inn|bedroom|room|kitchen|bathroom|bathhouse|cave|dungeon|mountains?|cliff|desert|field|meadow|garden|campsite|camp|ruins|temple|church|ship|library|office|classroom|indoors|reeds|cattails|willow|cathedral|market|harbor|harbour|snow|tundra|battlefield|courtyard|hall|corridor|cellar|attic|tent)\b/i;
+function nnbSettingTokens(text) {
+    return String(text || '').split(/\s*,\s*/).map(t => t.trim())
+        .filter(t => t && t.split(/\s+/).length <= 5 && NNB_SETTING_RE.test(t) && !/\b(1girl|1boy|hair|eyes|tattoo|skin)\b/i.test(t) && !/\b(?!(?:building|clearing|ceiling|landing|evening|morning)\b)[a-z]+ing\b/i.test(t)); // действия («stepping into stream») — не место
+}
 function nnbStripNameTokensForNai(text, names) {
     const res = (names || []).map(n => nnbNameLatinRe(n)).filter(Boolean);
     if (!res.length) return String(text || '');
@@ -10846,7 +10852,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (!h) continue;
             used.add(h);
             who.push(h.name);
-            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|cheeks?|nose|lips|collarbone|neck|chest|shoulders?|back|covering|covered)\b/i.test(t)))
+            (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|cheeks?|nose|lips|head|temple|forehead|scalp|nape|collarbone|neck|throat|chest|shoulders?|back|covering|covered)\b/i.test(t)))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
         if (add.length) {
@@ -10865,7 +10871,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         // Добавляем только то, что видно на руках: кожа, татуировки, ногти, рукава верхней одежды
         if (h && /\b(hand focus|hands focus|foot focus|feet focus|close-up of hands?|holding hands close-up)\b/i.test(d)) {
             const low = d.toLowerCase();
-            const skin = (h.ident || []).filter(t => /\b(skin|tattoos?|nails?|fingertips?|fingers|claws?|scars?|freckles|stains?|rings?|bracelets?|gloves?)\b/i.test(t) && !/\b(face|eyes?|hair|ears?|tail|cheeks?|nose|lips)\b/i.test(t));
+            const skin = (h.ident || []).filter(t => /\b(skin|tattoos?|nails?|fingertips?|fingers|claws?|scars?|freckles|stains?|rings?|bracelets?|gloves?)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|tail|cheeks?|nose|lips|head|temple|forehead|scalp|nape|neck|throat|collarbone|chest|back)\b/i.test(t));
             const sleeves = lockClothes && h.outfit ? nnbOutfitTokens(h.outfit).filter(t => ['outer', 'top', 'dress'].includes(nnbClothCat(t))).slice(0, 2).map(t => `${t} sleeve`) : [];
             // цвет волос коротким тегом: если прядь попадёт в кадр, она будет его цвета, а не чужой (беловолосая вместо Ирмы)
             const hairCol = ((h.ident || []).join(', ').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i')) || [])[0] || '';
@@ -12846,6 +12852,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             let pageCastReg = null;
             let pageClothesChange = false;
             let pageChangers = null;
+            let pageSettingTags = [];
             const singleFrameNaiStyle = stripMultiPanelTagsForSingleFrame(cStyle?.naiTags || '');
             const frameUrls = [];
             for (let fIdx = 0; fIdx < framesToDraw.length; fIdx++) {
@@ -12853,6 +12860,13 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const parsedPanel = parsePanelTextAndCharSlots(framesToDraw[fIdx]);
                 let rawFrameDesc = cleanSingleComicPanelPrompt(parsedPanel.prompt || framesToDraw[fIdx], fIdx, framesToDraw[0] || desc);
                 rawFrameDesc = nnbMergeRepeatedCountTags(rawFrameDesc);
+                // Общий фон страницы: место из 1-го кадра дописываем в кадр, где места нет совсем
+                // (иначе «песчаная отмель и рассвет» без слова «болото» NovelAI рисует морским пляжем)
+                if (fIdx === 0) pageSettingTags = nnbSettingTokens(rawFrameDesc).slice(0, 3);
+                else if (pageSettingTags.length && !nnbSettingTokens(rawFrameDesc).length && !/\bno humans\b/i.test(rawFrameDesc)) {
+                    rawFrameDesc = `${rawFrameDesc.replace(/[\s,]+$/, '')}, ${pageSettingTags.join(', ')}`;
+                    logImageDiag(`Кадр ${fIdx + 1}: места действия в кадре нет — дописано место из 1-го кадра`, pageSettingTags.join(', '));
+                }
                 try {
                     if (!pageCastReg) {
                         const pc = await nnbPreparePageCast(st, mesId, comicOpts, cast, framesToDraw[0] || '');

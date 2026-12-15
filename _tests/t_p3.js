@@ -38,3 +38,5 @@ console.log('hair2:', nnbNaiHairLengthTags('2girls, jaw-length straight black ha
 console.log('hair3:', nnbNaiHairLengthTags('1girl, short hair, chin-length hair'));
 console.log('hair4:', nnbNaiHairLengthTags('1boy, shoulder-length messy brown hair'));
 console.log('hair5:', nnbNaiHairLengthTags('1girl, long straight copper hair'));
+console.log('set1:', JSON.stringify(nnbSettingTokens('1boy, 1girl, medium shot, Yuri undressing on muddy riverbank, stepping into dark stream, thick fog, morning mist, cattails, reeds, swamp stream, early dawn')));
+console.log('set3:', JSON.stringify(nnbSettingTokens('1boy, solo, lying on sandbank, shallow water, pink morning mist, sunrise light')));
