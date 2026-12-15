@@ -10858,6 +10858,7 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     const oralGiver = /\b(cunnilingus|licking pussy)\b/i.test(d) ? 'boy' : /\b(fellatio|blowjob|deepthroat|irrumatio|licking penis|penis in mouth)\b/i.test(d) ? 'girl' : '';
     if ((headless || (oralGiver && /\bexplicit\b/i.test(d) && /\bclose-up\b/i.test(d))) && nnbIsNsfwActPrompt(d)) {
         const low = d.toLowerCase();
+        const oralCaps = [];
         const add = [];
         const who = [];
         const used = new Set();
@@ -10869,16 +10870,26 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             if (!h) continue;
             used.add(h);
             who.push(h.name);
+            if (oralGiver) {
+                // оральный: оба героя видны частично — каждому свой слот (волосы, уши, хвост, кожа), иначе волосы одного
+                // NovelAI отдаёт обоим (у Марен стали чёрные волосы Брамма)
+                const capT = [`1${g}`, ...(h.ident || []).filter(t => (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears|tail|skin|tattoos?|webbed|scales?|scaly|fur)\b/i.test(t))
+                    && !/\b(eyes?|eyebrows?|eyelashes|face|facial|lips|cheeks?|head|temple|forehead|neck|chest|hands?|forearms?|arms?|fingers?|covering|covered)\b/i.test(t))];
+                oralCaps.push(capT.join(', '));
+                continue;
+            }
             (h.ident || []).filter(t => /\btail\b/i.test(t) || (/\b(skin|tattoos?|scars?|freckles|body hair|muscular|slender|curvy|abs|webbed|scales?|scaly|fur)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|cheeks?|nose|lips|head|temple|forehead|scalp|nape|collarbone|neck|throat|chest|shoulders?|back|covering|covered|hands?|forearms?|arms?|fingers?|wrists?|knuckles?|palms?)\b/i.test(t)))
-                .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
-            // оральный: у того, кто ласкает, в кадре макушка — цвет волос и уши, чтобы это был именно он
-            if (g === oralGiver) (h.ident || []).filter(t => (NNB_LOCK_HAIR_COLOR_RE.test(t) || /\b(animal ears|[a-z]+ ears)\b/i.test(t)) && !/\b(eyes?|eyebrows?|eyelashes)\b/i.test(t))
                 .forEach(t => { if (!low.includes(t.toLowerCase()) && !add.includes(t)) add.push(t); });
         }
         if (add.length) {
             d = d.replace(/\s*$/, '') + ', ' + add.join(', ');
             logImageDiag(`🔞 Откровенный крупный план → ${who.join(' и ')}: дописаны только приметы тела (без лиц)`, add.join(', '));
         }
+        if (oralCaps.length === 2) {
+            logImageDiag(`🔞 Оральный крупный план → ${who.join(' и ')}: каждому свой слот (волосы, уши, хвост)`, oralCaps.join(' | '));
+            return { desc: d, caps: oralCaps };
+        }
+        if (oralCaps.length === 1) d = d.replace(/\s*$/, '') + ', ' + oralCaps[0].split(/\s*,\s*/).slice(1).filter(t => !low.includes(t.toLowerCase())).join(', ');
         return { desc: d, caps: [] };
     }
     const people = nnbFramePeople(d);
@@ -11939,7 +11950,9 @@ function buildRefsForSingleComicFrame(baseRefs, frameDesc, frameCharCaps, fIdx, 
         const isExplicitClose = nnbIsNsfwActPrompt(cleanDesc);
         const explicitAntiHorrorNeg = isExplicitClose ? ((/\bhead out of frame\b/i.test(cleanDesc) ? 'face, head, eyes, portrait, ' : '') + 'censored, mosaic censoring, bar censor, blur censor, convenient censoring, disembodied penis, floating penis, extra penis, multiple penises, penis on female, deformed genitals, malformed genitals, extra legs, extra arms, fused bodies, merged bodies, mutated, body horror, guro, bad anatomy') : '';
         const mergedNeg = [baseRefs?.extraNeg || '', comicCleanArtNeg, explicitAntiHorrorNeg, isExplicitClose ? '' : handAntiMutantNeg, isExplicitClose ? '' : macroNoStrangersNeg, neckAntiDecapNeg, jamNotBloodNeg, noRealCatNeg, noGlovesNeg, maleBodyAntiFemaleNeg, snakeAntiMutantNeg, foodAntiMascotNeg, objectNoFaceNeg].filter(Boolean).join(', ');
-        return { ...(baseRefs || {}), images: [], charCaptions: [], extraNeg: mergedNeg, note: '' };
+        // оральный крупный план: оба героя видны частично — их короткие слоты (волосы, уши, хвост) оставляем
+        const oralSlots = isExplicitClose && /\b(head between thighs|penis in mouth)\b/i.test(cleanDesc) && (frameCharCaps || []).length >= 2 ? frameCharCaps : [];
+        return { ...(baseRefs || {}), images: [], charCaptions: oralSlots, extraNeg: mergedNeg, note: '' };
     }
     const hasGirls = /\b([1-6]girls?|female|woman|girl)\b/i.test(cleanDesc);
     const hasBoys = /\b([1-6]boys?|male|man|boy)\b/i.test(cleanDesc);
@@ -12921,7 +12934,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                     // Первый кадр страницы (средний план) — источник памяти одежды: запоминаем, у кого её ещё нет или кто переоделся
                     {
                         const usedH = new Set();
-                        const frameSources = (enforced.caps && enforced.caps.length) ? enforced.caps
+                        const frameSources = nnbIsNsfwActPrompt(rawFrameDesc) && /\bexplicit\b/i.test(rawFrameDesc) ? []
+                            : (enforced.caps && enforced.caps.length) ? enforced.caps
                             : (nnbFramePeople(rawFrameDesc).length === 1 && !/\b(head out of frame|hand focus|no humans)\b/i.test(rawFrameDesc) ? [rawFrameDesc] : []);
                         frameSources.forEach(cap => {
                             const h = nnbMatchHero(pageCastReg.filter(x => !usedH.has(x)), cap, nnbSlotGender(cap), '', pageCastReg.strangers || []);
