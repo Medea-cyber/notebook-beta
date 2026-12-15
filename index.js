@@ -10140,6 +10140,8 @@ function nnbLooksCard(st, name) {
     const key = norm(name);
     return [...(st?.npcs || []), st?.mainCharCard].filter(Boolean).find(c => norm(c.name) === key && String(c.appearanceEn || '').trim());
 }
+// Не внешность: счётчик людей, поза, действие, выражение лица и снимаемые вещи-маски (маску с клювом NovelAI переносит соседу по кадру)
+const NNB_PASSPORT_NOT_LOOK_RE = /^(?:[1-6](?:girl|boy)s?|solo|no humans)$|\b(?:sitting|standing|kneeling|lying|crouching|squatting|leaning|walking|running|holding|carrying|warming|looking|staring|gazing|pointing|on (?:her|his|their) lap|on lap|expression|smil\w*|frown\w*|crying|tears|blush\w*|gaze|pose|panting|masks?)\b/i;
 function nnbReadLooksPassports(st, raw) {
     const cast = [];
     for (const line of String(raw || '').split(/\r?\n/)) {
@@ -10159,7 +10161,7 @@ function nnbReadLooksPassports(st, raw) {
             if (nnbLooksCard(st, name) || nnbCastLooksFor(st, name) || nnbIsHeroineName(name)) continue;
             const allTags = entry.slice(eq + 1).split(/\s*,\s*/).map(t => t.trim()).filter(t => t && /^[a-z0-9][a-z0-9 ()'_-]*$/i.test(t));
             // В паспорте только внешность: счётчик людей, поза, действие и выражение лица меняются от кадра к кадру
-            const notLook = /^(?:[1-6](?:girl|boy)s?|solo|no humans)$|\b(?:sitting|standing|kneeling|lying|crouching|squatting|leaning|walking|running|holding|carrying|warming|looking|staring|gazing|pointing|on (?:her|his|their) lap|on lap|expression|smil\w*|frown\w*|crying|tears|blush\w*|gaze|pose|panting)\b/i;
+            const notLook = NNB_PASSPORT_NOT_LOOK_RE;
             const ident = allTags.filter(t => !notLook.test(t)).slice(0, 16);
             const dropped = allTags.filter(t => notLook.test(t));
             if (ident.length < 2) continue;
@@ -10178,7 +10180,9 @@ function nnbApplyLooksPassports(st, text, cast, frameNo, captions = [], log = tr
     const evidence = [result, ...captions, original].join(', ');
     const named = names.filter(n => nnbNameLatinRe(n)?.test(evidence));
     for (const name of candidates) {
-        const entry = st.castLooks[String(name).trim().toLowerCase().replace(/ё/g, 'е')];
+        const entry0 = st.castLooks[String(name).trim().toLowerCase().replace(/ё/g, 'е')];
+        // паспорта, записанные до фильтра, тоже чистим при подстановке
+        const entry = entry0?.passport ? { ...entry0, ident: entry0.ident.filter(t => !NNB_PASSPORT_NOT_LOOK_RE.test(t)) } : entry0;
         const own = nnbNameLatinRe(name)?.test(evidence);
         const presentTags = entry.ident.filter(t => evidence.split(/\s*,\s*/).some(x => x.trim().toLowerCase() === t.toLowerCase()));
         const inferred = !named.length && candidates.length === 1 && presentTags.length >= 2;
