@@ -4743,6 +4743,52 @@ Next planned scene #${chk.id}: «${chk.text}»${chk.needs ? ` (needs: ${chk.need
     }
 }
 
+// ===== Проверки при открытии чата: персона не та, что играла в этом чате; валюта кошелька по тексту чата =====
+const nnbChatChecked = new Set();
+const NNB_CURRENCY_GUESS = [ // \b в JS не работает с кириллицей — слово сверяем с началом строки
+    [/^крон(?:а|ы|у|ой|ам|ами)?$/i, 'крон'], [/^золот(?:ых|ой|ые|ого|ом|ник[а-яё]*)$/i, 'золотых'], [/^серебрян[а-яё]*$|^серебра$/i, 'серебряных'],
+    [/^₽$|^руб(?:л[ейяьи][а-яё]*|\.)?$/i, '₽'], [/^\$$|^доллар[а-яё]*$/i, '$'], [/^€$|^евро$/i, '€'], [/^¥$|^[ий]ен[а-яё]*$/i, '¥'], [/^₸$|^тенге$/i, '₸'], [/^£$|^фунт[а-яё]*$/i, '£'],
+];
+// по последним 40 сообщениям: валюта, которую упоминают с числом не меньше 2 раз и чаще остальных
+function nnbGuessCurrency(chat) {
+    const txt = (chat || []).slice(-40).map(m => String(m?.mes || '')).join('\n');
+    const counts = new Map();
+    for (const m of txt.matchAll(/\d[\d.,]*\s?([$€£¥₽₸]|[A-Za-zА-Яа-яЁё]+\.?)|([$€£¥₽₸])\s?\d/g)) {
+        const w = String(m[2] || m[1] || '').toLowerCase();
+        for (const [re, cur] of NNB_CURRENCY_GUESS) if (re.test(w)) { counts.set(cur, (counts.get(cur) || 0) + 1); break; }
+    }
+    const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+    return best && best[1] >= 2 ? best[0] : '';
+}
+function nnbChatOpenChecks() {
+    const c = ctx(); const st = store();
+    if (!st || !c.chatId || nnbChatChecked.has(c.chatId)) return;
+    nnbChatChecked.add(c.chatId);
+    // 1) персона: в чате писала одна, а выбрана другая (и персона к чату не привязана)
+    try {
+        const last = [...(c.chat || [])].reverse().find(m => m?.is_user && !m.is_system && m.name);
+        const personas = Object.values(c.powerUserSettings?.personas || {});
+        if (last && c.name1 && last.name !== c.name1 && personas.includes(last.name) && !c.chatMetadata?.persona) {
+            const want = last.name;
+            const t = toastr.warning(`В этом чате вы писали от «${escapeHtml(want)}», а сейчас выбрана «${escapeHtml(c.name1)}». Блокнот будет считать героиней «${escapeHtml(c.name1)}» (имя, внешность на картинках).<br><span class="menu_button" style="display:inline-block; width:auto; margin-top:6px;">Переключить на «${escapeHtml(want)}»</span>`, '🪪 Персона', { escapeHtml: false, timeOut: 20000, extendedTimeOut: 10000, closeButton: true });
+            $(t).find('.menu_button').on('click', async () => {
+                try { await c.executeSlashCommandsWithOptions(`/persona ${want}`); toastr.success(`Персона: ${escapeHtml(want)}`, '🪪 Персона'); } catch (e) { toastr.error(escapeHtml(e?.message || e), '🪪 Персона'); }
+            });
+        }
+    } catch (e) { console.warn('[npc_notebook] persona check failed', e); }
+    // 2) валюта: стандартные фунты, которые никто не выбирал, а в тексте чата другая валюта
+    try {
+        if (st.wallet && st.wallet.currency === '£' && !st.wallet.curSet) {
+            const cur = nnbGuessCurrency(c.chat);
+            if (cur && cur !== '£') {
+                st.wallet.currency = cur; st.wallet.curSet = 'auto';
+                commit();
+                toastr.info(`Валюта кошелька по тексту чата: ${escapeHtml(cur)}. Сменить можно в карточке героини (кнопка «Валюта»).`, '💰 Кошелёк');
+            } else if (cur === '£') st.wallet.curSet = 'auto';
+        }
+    } catch (e) { console.warn('[npc_notebook] currency check failed', e); }
+}
+
 function storyNames() {
     const c = ctx();
     let chars = [];
@@ -9310,7 +9356,7 @@ function nnbPovGenderFix(prompt, heroineEn, postText, camMode) {
             p = p.replace(dressInPost ? /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?)\b\s*,?\s*/gi : /\b(?:cowgirl position|reverse cowgirl position|girl on top|straddling|pussy|vaginal|breasts?|crossdressing)\b\s*,?\s*/gi, '');
             // «pov + penis + penetration» NovelAI читает как зритель-мужчина, который входит в героя: анатомию убираем, близость — намёком
             // если по тексту страпон или анал — это и есть сцена: ничего не запрещаем, ставим pegging
-            const peggingInPost = /((?<![а-я])анал|страп-?он|(?<![а-я])в\s+(?:его\s+)?(?:зад\b|попк|анус)|пеггинг)/.test(t);
+            const peggingInPost = /((?<![а-я])анал|страп-?он|(?<![а-я])в\s+(?:его\s+)?(?:зад(?![A-Za-zА-Яа-яЁё])|попк|анус)|пеггинг)/.test(t);
             const penetrative = /\b(?:sex|vaginal|penis|penetration|cowgirl position|straddling)\b/i.test(String(prompt || ''));
             if (peggingInPost) {
                 add.push('male focus', 'lying on back', 'from above', 'looking up at viewer', 'pegging', 'strap-on', 'anal');
@@ -10628,7 +10674,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     // с другим героем того же пола (Ирма получала внешность Марен). Дописываем названных в тексте страницы
     try {
         // прямую речь не считаем: «Брамм бы не одобрил» не значит, что Брамм в кадре
-        const pageTxt0 = nnbStripRuSpeech(String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)\b[^\]\n]*\]/gi, ' ')).trim();
+        const pageTxt0 = nnbStripRuSpeech(String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)(?![A-Za-zА-Яа-яЁё])[^\]\n]*\]/gi, ' ')).trim();
         if (Array.isArray(cast) && cast.length && pageTxt0) {
             const inCast = n => cast.some(x => { const c = String(typeof x === 'string' ? x : x?.name || '').toLowerCase().replace(/ё/g, 'е'); const m = String(n).toLowerCase().replace(/ё/g, 'е'); return c === m || (c.length >= 3 && m.length >= 3 && (c.includes(m) || m.includes(c))); });
             const first = n => { const w = String(n).trim().split(/\s+/); return w.length > 1 && w[0].length >= 3 ? w[0] : ''; };
@@ -10648,7 +10694,7 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
     let changers = null;
     if (clothesChange) {
         // служебную строку «[Date… Characters: …]» не считаем: она склеивалась с первым предложением и делала всех «переодевающимися»
-        const sents = String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)\b[^\]\n]*\]/gi, ' ').split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim());
+        const sents = String(comicOpts?.chunkText || '').replace(/\[(?:Date|Time|Location|Characters|Дата|Время|Место|Персонажи)(?![A-Za-zА-Яа-яЁё])[^\]\n]*\]/gi, ' ').split(/(?<=[.!?…])\s+|\n+/).filter(x => x.trim());
         const named = (h, t) => isNameMentionedInText(h.name, t) || (String(h.name).trim().includes(' ') && String(h.name).trim().split(/\s+/)[0].length >= 3 && isNameMentionedInText(String(h.name).trim().split(/\s+/)[0], t));
         const who = new Set();
         sents.forEach((t, i) => {
@@ -10967,7 +11013,7 @@ const NNB_RU_SEX_ACT_RE = /(вход(ил|ит)\s+в\s+неё|вош[её]л\s+�
 // ===== 🛡 Откровенное без модели промптов: она видит смягчённый текст и метки «Интимная близость №N», откровенный кадр Блокнот собирает сам по словарю =====
 function nnbRuNorm(t) { return String(t || '').toLowerCase().replace(/ё/g, 'е'); }
 // предложение откровенное — модели его не показываем (проверка по тексту в нижнем регистре, ё → е)
-const NNB_RU_EXPLICIT_SENT_RE = /((?<![а-я])член(?![а-я]*\s+(?:отряда|семьи|команды|совета|гильдии|экипажа|клана|общества|ордена|стаи|братства))|(?<![а-я])ху[йяе]|мошонк|(?<![а-я])яичк|клитор|вагин|влагалищ|(?<![а-я])киск[аеиуо]|\bлон[оау]\b|\bлоне\b|промежност|половы[а-я]*\s+губ|(?<![а-я])сосок(?![а-я])|(?<![а-я])соск(?:и|ов|ами|ам|ах|а|у|ом)(?![а-я])|(?<![а-я])анус|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|(?<![а-я])кончи(?:л|ла|ли|ть|т)|оргазм|сперм|(?<![а-я])минет|(?<![а-я])отсос|сосал[а-я]*\s+(?:его|член)|(?<![а-я])куни(?!ц)|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|опустилась\s+на\s+него|взял[а-я]*\s+(?:ее|его)\s+(?:\S+\s+)?сзади|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|языком\s+(?:между|снизу|по\s+(?:ее|его)|в\s+ней)|провел[а-я]*\s+языком|ласкал[а-я]*\s+(?:ее|его)\s+(?:языком|ртом|губами)|лизал[а-я]*\s+(?:ее|ей|его)|раздвинул[а-я]*\s+(?:ей\s+|ее\s+|свои\s+)?(?:ноги|бедра|колени)|эрекци|стояк|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/;
+const NNB_RU_EXPLICIT_SENT_RE = /((?<![а-я])член(?![а-я]*\s+(?:отряда|семьи|команды|совета|гильдии|экипажа|клана|общества|ордена|стаи|братства))|(?<![а-я])ху[йяе]|мошонк|(?<![а-я])яичк|клитор|вагин|влагалищ|(?<![а-я])киск[аеиуо]|(?<![A-Za-zА-Яа-яЁё])лон[оау](?![A-Za-zА-Яа-яЁё])|(?<![A-Za-zА-Яа-яЁё])лоне(?![A-Za-zА-Яа-яЁё])|промежност|половы[а-я]*\s+губ|(?<![а-я])сосок(?![а-я])|(?<![а-я])соск(?:и|ов|ами|ам|ах|а|у|ом)(?![а-я])|(?<![а-я])анус|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|(?<![а-я])кончи(?:л|ла|ли|ть|т)|оргазм|сперм|(?<![а-я])минет|(?<![а-я])отсос|сосал[а-я]*\s+(?:его|член)|(?<![а-я])куни(?!ц)|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|опустилась\s+на\s+него|взял[а-я]*\s+(?:ее|его)\s+(?:\S+\s+)?сзади|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|языком\s+(?:между|снизу|по\s+(?:ее|его)|в\s+ней)|провел[а-я]*\s+языком|ласкал[а-я]*\s+(?:ее|его)\s+(?:языком|ртом|губами)|лизал[а-я]*\s+(?:ее|ей|его)|раздвинул[а-я]*\s+(?:ей\s+|ее\s+|свои\s+)?(?:ноги|бедра|колени)|эрекци|стояк|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/;
 // акты: по ним выбираются теги откровенного кадра и мягкая подпись для модели
 const NNB_INTIMATE_ACTS = [
     { id: 'fellatio', re: /((?<![а-я])минет|(?<![а-я])отсос|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|сосал[а-я]*\s+(?:его|член)|губами\s+(?:по\s+)?член|провел[а-я]*\s+языком\s+снизу)/, tags: 'hetero, fellatio, oral, penis', soft: 'она стоит на коленях перед ним, склонившись к нему' },
@@ -10979,8 +11025,8 @@ const NNB_INTIMATE_ACTS = [
     { id: 'paizuri', re: /(член[а-я]*\s+[^.!?]{0,30}между\s+(?:ее\s+|своих\s+|ее\s+)?груд|между\s+(?:ее\s+|своих\s+)?груд[а-я]*\s+[^.!?]{0,30}член|пайзури)/, tags: 'hetero, paizuri, penis, breasts', soft: 'она ласкает его грудью' },
     { id: 'footjob', re: /(ступн[а-я]*\s+[^.!?]{0,30}член|член[а-я]*\s+[^.!?]{0,30}ступн|футджоб)/, tags: 'hetero, footjob, penis, feet', soft: 'она ласкает его ступнями' },
     { id: '69', re: /(валетом|позици[а-я]*\s+69|(?<![0-9])69(?![0-9]))/, tags: 'hetero, 69, fellatio, cunnilingus', soft: 'они ласкают друг друга ртом' },
-    { id: 'anal', re: /((?<![а-я])анал|\bв\s+(?:ее\s+)?(?:зад\b|попк|анус))/, tags: 'hetero, anal, penis, ass', soft: 'они близки, он сзади' },
-    { id: 'sex', re: /(опуска(?:ется|лась|ясь)\s+на\s+него(?:\s+сверху)?[^.!?]{0,30}(?:до\s+конца|начина[а-я]*\s+двигат)|двигаться,?\s+сама\s+задавая\s+ритм|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
+    { id: 'anal', re: /((?<![а-я])анал|(?<![A-Za-zА-Яа-яЁё])в\s+(?:ее\s+)?(?:зад(?![A-Za-zА-Яа-яЁё])|попк|анус))/, tags: 'hetero, anal, penis, ass', soft: 'они близки, он сзади' },
+    { id: 'sex', re: /(опуска(?:ется|лась|ясь)\s+на\s+него(?:\s+сверху)?[^.!?]{0,30}(?:до\s+конца|начина[а-я]*\s+двигат)|двигаться,?\s+сама\s+задавая\s+ритм|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
 ];
 function nnbRuIsExplicit(norm) { return NNB_RU_EXPLICIT_SENT_RE.test(norm) || nnbIntimateActsIn(norm).length > 0; }
 function nnbIntimateActsIn(textNorm) {
@@ -10992,8 +11038,8 @@ function nnbIntimatePose(groupNorm, pageNorm) {
     const g = String(groupNorm || ''); const p = `${g} ${pageNorm || ''}`;
     const out = []; let soft = '';
     const behind = /(сзади|раком|на\s+четвереньк|по-собачьи)/.test(g);
-    const standing = /(стоя\b|прижима[а-я]*\s+к\s+(?:сосне|стене|дереву|стволу|двери|скале)|прижал[а-я]*\s+(?:ее\s+)?к\s+(?:сосне|стене|дереву|стволу|двери|скале)|у\s+(?:сосны|стены|дерева)|уперлась\s+ладонями\s+в\s+(?:шершавую\s+)?(?:кору|стену|ствол))/.test(p);
-    const cowgirl = /(оседлал|опуска(?:ется|лась|ясь)\s+на\s+него|сверху|на\s+нем\b|насадилась)/.test(g);
+    const standing = /(стоя(?![A-Za-zА-Яа-яЁё])|прижима[а-я]*\s+к\s+(?:сосне|стене|дереву|стволу|двери|скале)|прижал[а-я]*\s+(?:ее\s+)?к\s+(?:сосне|стене|дереву|стволу|двери|скале)|у\s+(?:сосны|стены|дерева)|уперлась\s+ладонями\s+в\s+(?:шершавую\s+)?(?:кору|стену|ствол))/.test(p);
+    const cowgirl = /(оседлал|опуска(?:ется|лась|ясь)\s+на\s+него|сверху|на\s+нем(?![A-Za-zА-Яа-яЁё])|насадилась)/.test(g);
     const sitting = /(сидела\s+на\s+(?:краю|камне|бревне|коленях)|на\s+коленях\s+у\s+него|посадил[а-я]*\s+(?:ее\s+)?на)/.test(g);
     const spoon = /(на\s+боку|лежа\s+сзади)/.test(g);
     // энциклопедия поз, 16.12
@@ -11018,7 +11064,7 @@ function nnbIntimatePose(groupNorm, pageNorm) {
     else if (standing) { out.push('standing sex'); soft = 'они стоят вплотную'; }
     else if (missionary) { out.push('missionary, lying, on back'); soft = 'она лежит, он над ней'; }
     if (sheLeads && (cowgirl || reverseCg || lapFace)) out.push('femdom');
-    if (/(сосне|сосны|дереву|дерева|стволу|ствол\b|кору)/.test(p) && (standing || behind)) out.push('against tree');
+    if (/(сосне|сосны|дереву|дерева|стволу|ствол(?![A-Za-zА-Яа-яЁё])|кору)/.test(p) && (standing || behind)) out.push('against tree');
     else if (/(стене|стены)/.test(p) && (standing || behind)) out.push('against wall');
     if (/(закинул[а-я]*\s+(?:ее\s+)?ног[а-я]*\s+(?:себе\s+)?на\s+плеч|ног[а-я]*\s+(?:у\s+него\s+)?на\s+(?:его\s+)?плеч)/.test(p)) out.push('leg over shoulder');
     if (/((?:обвила|обхватила)\s+(?:его\s+)?(?:ногами|бедрами)|ноги\s+(?:вокруг|на)\s+его\s+(?:талии|поясниц))/.test(p)) out.push('legs wrapped around waist');
@@ -11028,7 +11074,7 @@ function nnbIntimatePose(groupNorm, pageNorm) {
     if (keep && garment(keep[1])) out.push(`clothed sex, ${garment(keep[1])} lifted`);
     if (/(спустил[а-я]*\s+(?:ей\s+|ее\s+|ему\s+|свои\s+|его\s+)?штаны|стянул[а-я]*\s+(?:с\s+нее\s+|с\s+него\s+|его\s+|ее\s+)?(?:кожаные\s+)?штаны|штаны\s+до\s+колен)/.test(p)) out.push('pants down');
     if (/(кончил[а-я]*\s+(?:в\s+нее|внутрь)|излился\s+в\s+нее)/.test(g)) out.push('cum in pussy');
-    else if (/кончил[а-я]*\s+(?:ей\s+)?на\b/.test(g)) out.push('cum on body');
+    else if (/кончил[а-я]*\s+(?:ей\s+)?на(?![A-Za-zА-Яа-яЁё])/.test(g)) out.push('cum on body');
     return { tags: out, soft };
 }
 // номер метки → теги откровенного кадра (номера сквозные, чтобы главы и перезапросы страниц не путали метки)
@@ -17323,6 +17369,7 @@ function renderBox(st) {
         const c = await askText('Символ или название валюты (например: £, $, €, ₽, ¥, золотых)', st.wallet.currency || '£');
         if (c && c.trim()) {
             st.wallet.currency = c.trim();
+            st.wallet.curSet = true;
             await commit();
         }
     });
@@ -25078,6 +25125,7 @@ jQuery(async () => {
     }
     c.eventSource.on(ev.CHAT_CHANGED, () => {
         const targetChatId = ctx().chatId;
+        setTimeout(() => { if (ctx().chatId === targetChatId) nnbChatOpenChecks(); }, 1500);
         renderDirection();
         renderWelcomeUsageWidgetSoon();
         scheduleAutoChatImageOptimization();
