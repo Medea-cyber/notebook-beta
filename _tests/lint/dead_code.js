@@ -1,5 +1,5 @@
-const acorn=require('C:/SillyTavern/node_modules/acorn');const fs=require('fs');
-const P='C:/SillyTavern/data/default-user/extensions/notebook-beta/index.js';
+const acorn=require(require('path').join(__dirname,'../../../../../../node_modules/acorn'));const fs=require('fs');
+const P=require('path').join(__dirname,'../../index.js');
 const src=fs.readFileSync(P,'utf8');
 const ast=acorn.parse(src,{ecmaVersion:'latest',sourceType:'module',locations:true});
 // top-level declarations

@@ -1,5 +1,5 @@
-const acorn=require('C:/SillyTavern/node_modules/acorn');const fs=require('fs');
-const src=fs.readFileSync('C:/SillyTavern/data/default-user/extensions/notebook-beta/index.js','utf8');
+const acorn=require(require('path').join(__dirname,'../../../../../../node_modules/acorn'));const fs=require('fs');
+const src=fs.readFileSync(require('path').join(__dirname,'../../index.js'),'utf8');
 const ast=acorn.parse(src,{ecmaVersion:'latest',sourceType:'module',locations:true});
 const fn=new Map(); for(const n of ast.body){ if(n.type==='FunctionDeclaration'){ (fn.get(n.id.name)||fn.set(n.id.name,[]).get(n.id.name)).push(n.loc.start.line); } }
 console.log('dup top-level functions:', [...fn].filter(([k,v])=>v.length>1).map(([k,v])=>k+'@'+v.join('/')).join(' ')||'none');

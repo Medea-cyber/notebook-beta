@@ -1,6 +1,6 @@
-const acorn=require('C:/SillyTavern/node_modules/acorn');
+const acorn=require(require('path').join(__dirname,'../../../../../../node_modules/acorn'));
 const fs=require('fs');
-const src=fs.readFileSync(process.argv[2]||'C:/SillyTavern/data/default-user/extensions/notebook-beta/index.js','utf8');
+const src=fs.readFileSync(process.argv[2]||require('path').join(__dirname,'../../index.js'),'utf8');
 const ast=acorn.parse(src,{ecmaVersion:'latest',sourceType:'module',locations:true});
 // pass 1: build scopes with hoisting
 class Scope{constructor(p,fn){this.p=p;this.fn=fn;this.names=new Set();}has(n){for(let s=this;s;s=s.p) if(s.names.has(n)) return true; return false;}fnScope(){let s=this;while(!s.fn)s=s.p;return s;}}

@@ -1,5 +1,5 @@
-const acorn=require('C:/SillyTavern/node_modules/acorn');const fs=require('fs');
-const src=fs.readFileSync('C:/SillyTavern/data/default-user/extensions/notebook-beta/index.js','utf8');
+const acorn=require(require('path').join(__dirname,'../../../../../../node_modules/acorn'));const fs=require('fs');
+const src=fs.readFileSync(require('path').join(__dirname,'../../index.js'),'utf8');
 const ast=acorn.parse(src,{ecmaVersion:'latest',sourceType:'module',locations:true});
 const hits=[];
 (function w(n){ if(!n||typeof n.type!=='string')return; if(n.type==='Literal'&&n.regex){ const p=n.regex.pattern;
