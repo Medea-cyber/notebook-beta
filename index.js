@@ -10506,6 +10506,23 @@ function nnbStripNameTokensForNai(text, names) {
         return !res.some(re => re.test(tt));
     }).join(', ');
 }
+// Одно и то же имя в разном написании: «Кайлар» / «Kylar», «Аня» / «Anya». Сравниваем согласные латиницей.
+// Модель тегов иногда пишет героев латиницей в CAST — раньше Блокнот запоминал их как новых людей, и на странице
+// оказывалось по два Кайлара и две Ани: в откровенном кадре приметы не доставались никому (16.12)
+function nnbNameSkeleton(name) {
+    const map = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+    const first = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+    const lat = [...first].map(ch => map[ch] ?? ch).join('').replace(/[^a-z]/g, '').replace(/c(?!h)/g, 'k').replace(/w/g, 'v').replace(/kh/g, 'h');
+    return { first: lat[0] || '', lat: lat.replace(/iy$/, 'i').replace(/ia(?=$)/, 'iya'), skel: lat.replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1') };
+}
+function nnbSameNameLoose(a, b) {
+    const x = nnbNameSkeleton(a), y = nnbNameSkeleton(b);
+    if (!x.first || x.first !== y.first) return false;
+    if (x.lat !== y.lat && (x.skel.length < 2 || x.skel !== y.skel)) return false;
+    // разные алфавиты (или одно и то же слово) — это транслит; две латинские/две русские формы с одинаковыми согласными — разные люди
+    const cyr = t => /[а-яё]/i.test(String(t));
+    return cyr(a) !== cyr(b) || String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+}
 function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap = null) {
     const out = [];
     if (!st) return out;
@@ -10557,7 +10574,9 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
     // Люди из CAST без карточки героя (новый НПС, официант). Кого уже рисовали — с запомненной внешностью, остальные — «чужие»
     const normNm = x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е');
     const userLow = normNm((() => { try { return ctx().name1; } catch (e) { return ''; } })());
-    const inReg = nm => out.some(h => { const a = normNm(h.name), b = normNm(nm); return a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))); });
+    const inReg = nm => out.some(h => { const a = normNm(h.name), b = normNm(nm); return a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a))) || nnbSameNameLoose(h.name, nm); });
+    { const dup = (Array.isArray(cast) ? cast : []).map(x => String(typeof x === 'string' ? x : (x?.name || '')).trim()).filter(nm => nm && out.some(h => normNm(h.name) !== normNm(nm) && nnbSameNameLoose(h.name, nm)));
+      if (dup.length) logImageDiag(`🪪 Имя героя латиницей (${dup.join(', ')}) — это тот же герой, а не новый человек`); }
     const castNames = (Array.isArray(cast) ? cast : []).map(x => String(typeof x === 'string' ? x : (x?.name || '')).trim())
         .filter(x => x && x !== '__none__' && normNm(x) !== userLow && !/^(none|нет|никого)$/i.test(x));
     for (const nm of castNames) {
