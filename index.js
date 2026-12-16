@@ -4760,6 +4760,57 @@ function nnbGuessCurrency(chat) {
     const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
     return best && best[1] >= 2 ? best[0] : '';
 }
+// ===== Ужатие альбома (st.scenes): старые записи, полные данные которых лежат в самом сообщении (extra.nnbScene),
+// сводим к {url, mesId, at, date, desc}. Последние NNB_SCENES_KEEP_FULL и записи без сообщения не трогаем.
+// Перед ужатием полные записи один раз сохраняются в личные файлы (user/files/nnb_scenes_backup_<чат>.json).
+const NNB_SCENES_KEEP_FULL = 10;
+const NNB_SCENE_SLIM_KEYS = ['url', 'mesId', 'at', 'date', 'desc', 'slim', 'migrated'];
+function nnbSceneHeldByMessage(chat, sc) {
+    const m = Number.isInteger(sc?.mesId) ? chat?.[sc.mesId] : null;
+    const e = m?.extra?.nnbScene;
+    if (!e || !sc.url) return false;
+    if (e.url === sc.url) return true;
+    try { return JSON.stringify(e).includes(sc.url); } catch (err) { return false; }
+}
+function nnbPlanSceneSlim(st, chat) {
+    const list = Array.isArray(st?.scenes) ? st.scenes : [];
+    const idx = [];
+    list.forEach((sc, i) => {
+        if (i >= list.length - NNB_SCENES_KEEP_FULL || !sc || sc.slim) return;
+        if (!Object.keys(sc).some(k => !NNB_SCENE_SLIM_KEYS.includes(k))) return;
+        if (nnbSceneHeldByMessage(chat, sc)) idx.push(i);
+    });
+    return idx;
+}
+async function nnbSlimScenes(st, chat, chatId) {
+    const idx = nnbPlanSceneSlim(st, chat);
+    if (!idx.length) return null;
+    const before = JSON.stringify(st.scenes).length;
+    // резервная копия полных записей (дописываем к прошлой, по url)
+    const safeId = String(chatId || 'chat').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'chat';
+    const name = `nnb_scenes_backup_${safeId}.json`;
+    let backup = [];
+    try { const r = await fetch(`/user/files/${name}?t=${Date.now()}`, { cache: 'no-store' }); if (r.ok) backup = await r.json(); else if (r.status !== 404) throw new Error(`резервная копия не прочиталась (${r.status})`); } catch (e) { if (!/резервная/.test(e?.message)) backup = []; else throw e; }
+    if (!Array.isArray(backup)) backup = [];
+    const have = new Set(backup.map(x => x?.url));
+    for (const i of idx) if (!have.has(st.scenes[i].url)) backup.push(structuredClone(st.scenes[i]));
+    const bytes = new TextEncoder().encode(JSON.stringify(backup));
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const up = await fetch('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name, data: btoa(bin) }) });
+    if (!up.ok) throw new Error(`резервная копия альбома не сохранилась (${up.status}), ужатие отменено`);
+    for (const i of idx) {
+        const sc = st.scenes[i];
+        const slim = { slim: true };
+        for (const k of NNB_SCENE_SLIM_KEYS) if (sc[k] !== undefined && k !== 'slim') slim[k] = k === 'desc' ? String(sc.desc || '').slice(0, 400) : sc[k];
+        st.scenes[i] = slim;
+    }
+    const after = JSON.stringify(st.scenes).length;
+    const res = { n: idx.length, total: st.scenes.length, beforeKB: Math.round(before / 1024), afterKB: Math.round(after / 1024), backup: name };
+    logImageDiag('🗜 Альбом ужат', `${res.n} из ${res.total} старых записей (полные данные есть в их сообщениях): ${res.beforeKB} → ${res.afterKB} КБ; копия: user/files/${name}`);
+    console.info('[npc_notebook] scenes slimmed', res, 'indexes', idx);
+    return res;
+}
+
 function nnbChatOpenChecks() {
     const c = ctx(); const st = store();
     if (!st || !c.chatId || nnbChatChecked.has(c.chatId)) return;
@@ -4787,6 +4838,16 @@ function nnbChatOpenChecks() {
             } else if (cur === '£') st.wallet.curSet = 'auto';
         }
     } catch (e) { console.warn('[npc_notebook] currency check failed', e); }
+    // 3) ужатие альбома: старые записи, чьи полные данные хранит само сообщение
+    (async () => {
+        try {
+            const chatId = c.chatId;
+            const res = await nnbSlimScenes(st, c.chat, chatId);
+            if (!res || ctx().chatId !== chatId) return;
+            await commit();
+            if (res.beforeKB - res.afterKB >= 30) toastr.info(`Альбом этого чата ужат: ${res.beforeKB} → ${res.afterKB} КБ (чат сохраняется быстрее). Картинки на месте, полная копия в личных файлах.`, '🗜 Альбом');
+        } catch (e) { console.warn('[npc_notebook] scenes slim failed', e); }
+    })();
 }
 
 function storyNames() {
