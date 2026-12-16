@@ -1461,6 +1461,7 @@ const defaults = {
     albumOnlyChosen: true,
     naiNegative: 'nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, multiple views, logo, too many watermarks, negative space, blank page, bad anatomy, bad hands, text, watermark, signature',
     textSource: '',
+    showrunnerPrompt: '', // промпт режиссёра-шоураннера (пусто — встроенный); колода — в user/files, оценки — в deckState
     directorSource: 'main', // подключение режиссёра: 'main' — основное подключение чата, 'notebook' — как у блокнота, id профиля, 'custom-api'
     textApiBase: 'https://generativelanguage.googleapis.com/v1beta/openai',
     textApiKey: '',
@@ -19475,6 +19476,351 @@ function setStatus(text) {
     $('.nnb-status').text(s.enabled ? `До размышления: ${left} сообщ.` : 'Выключено');
 }
 
+// ===== 🎬 Режиссёр-шоураннер: питчи по промпту игрока + хребет истории (на чат) + колода сюжетных карт (личная, общая для всех чатов) =====
+// Колода лежит в личных файлах Таверны (user/files), а не в папке расширения: у каждого игрока своя, на GitHub не попадает.
+const NNB_DECK_FILE = 'notebook_story_deck.md';
+const NNB_DECK_COOLDOWN = 12; // карта не выпадает, пока не пройдёт столько вызовов режиссёра
+const NNB_DECK_TEMPLATE = `# Колода сюжетных карт
+
+## Как пользоваться
+- Каждая карта занимает одну строку и начинается с «- ». Разделы начинаются с «## ».
+- «Герой», «героиня», «НПС» в картах заменяются: режиссёр подставляет героев своей ролевой.
+- Режиссёр берёт по 2 случайные карты из разных разделов на каждый вариант. Карта служит сырьём: суть остаётся, деталь меняется на свою.
+- Пометки в конце строки: 🔥 любимая (выпадает чаще), 💤 скучная (реже), ⛔ больше не брать.
+- Раздел «Уже сыграно» не выпадает: это эталон вкуса, режиссёр его не повторяет.
+
+## Быт и неловкость
+- Важный разговор приходится вести в очереди, где все слышат
+- Героя просят о мелкой услуге, которая оказывается совсем не мелкой
+
+## Нежность
+- Герой просит пожалеть ерунду и тут же стыдится просьбы
+- Подарок, смешной для всех, кроме того, кто его дарит
+
+## Тихая боль
+- Все забыли день рождения героя, а он делает вид, что так и надо
+
+## Приёмы (накладываются на любую карту)
+- Сцена приходит в виде документа: протокол, объявление, переписка в чате
+
+## Уже сыграно (не выпадает, эталон вкуса)
+`;
+const NNB_SHOWRUNNER_DEFAULT_PROMPT = `(OOC: [РЕЖИССЁР]
+Роль: шоураннер вне игры. Карточку, персону, лорбук и историю читай как рабочую библию, без художественной прозы и реплик.
+Не переставляй предметы из истории в дешёвые клише (выпал дневник, застукали и не так поняли, анонимный слив). Каждая идея вводит свежую ситуацию, неуместный контекст, острый контраст характеров или активный ход НПС.
+
+ФАЗА 1 — ПИТЧИ (сейчас):
+Дай 3 контрастных варианта с разным главным мотором. Формат каждого:
+**Вариант [1–3] — [Цепкое название]**
+- *Отброшено:* [1 очевидный штамп, который ты выкинул ради этой идеи].
+- *Ситуация:* [2–3 плотных предложения: что происходит, какая деталь держит сцену, какое осложнение ломает план].
+- *Что сдвигается:* [сюжет / отношения героев / связи с НПС].
+После трёх вариантов остановись и жди выбора.
+
+ФАЗА 2 — МАКРО-БИТЫ (только после выбора):
+Разбей вариант на 3–4 бита: **Бит N:** *Триггер* → *Осложнение* → *Стоп-точка*.
+В конце дай блок для основного чата в теге \`[Вводная: ...]\` (без префикса OOC): расстановка Бита 1 + намерение НПС + правило отыграть строго Бит 1 и остановиться на стоп-точке.
+
+Пиши по-русски, конкретно и строго по фактам.)
+
+Саммари и пожелания:`;
+
+function nnbShowrunner(st) {
+    if (!st.showrunner || typeof st.showrunner !== 'object') st.showrunner = {};
+    const r = st.showrunner;
+    if (typeof r.spine !== 'string') r.spine = '';
+    if (typeof r.wishes !== 'string') r.wishes = '';
+    if (!Array.isArray(r.history)) r.history = [];
+    return r;
+}
+function nnbDeckState() {
+    const s = settings();
+    if (!s.deckState || typeof s.deckState !== 'object') s.deckState = {};
+    const d = s.deckState;
+    if (!(Number(d.draws) >= 0)) d.draws = 0;
+    if (!d.cards || typeof d.cards !== 'object') d.cards = {};
+    return d;
+}
+const nnbDeckKey = t => String(t || '').replace(/[🔥💤⛔]/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+// Разбор файла колоды: разделы «## », карты «- ». «Как пользоваться» пропускаем, «Уже сыграно» — эталон, «Приёмы» — модификаторы
+function nnbParseDeck(md) {
+    const out = { sections: [], played: [], tricks: [] };
+    let cur = null;
+    for (const raw of String(md || '').split(/\r?\n/)) {
+        const h = raw.match(/^##\s+(.+?)\s*$/);
+        if (h) {
+            const name = h[1];
+            const kind = /как\s+пользоваться/i.test(name) ? 'skip' : /уже\s+сыграно/i.test(name) ? 'played' : /^при[её]мы/i.test(name) ? 'tricks' : 'cards';
+            cur = { name, kind, cards: [] };
+            if (kind === 'cards') out.sections.push(cur);
+            continue;
+        }
+        const m = raw.match(/^\s*[-*]\s+(.+?)\s*$/);
+        if (!m || !cur || cur.kind === 'skip') continue;
+        const text = m[1];
+        const card = { text: text.replace(/[🔥💤⛔]/gu, '').trim(), key: nnbDeckKey(text), section: cur.name, fire: /🔥/u.test(text), sleep: /💤/u.test(text), ban: /⛔/u.test(text) };
+        if (!card.text) continue;
+        if (cur.kind === 'played') out.played.push(card);
+        else if (cur.kind === 'tricks') out.tricks.push(card);
+        else cur.cards.push(card);
+    }
+    return out;
+}
+function nnbDeckWeight(card) {
+    const st = nnbDeckState().cards[card.key] || {};
+    if (card.ban || st.ban) return 0;
+    let w = 1 + 0.5 * (Number(st.score) || 0) + (card.fire ? 1 : 0) - (card.sleep ? 0.5 : 0);
+    return Math.max(0.15, Math.min(4, w));
+}
+function nnbDeckCooling(card) {
+    const d = nnbDeckState();
+    const last = d.cards[card.key]?.last;
+    return Number.isFinite(last) && d.draws - last < NNB_DECK_COOLDOWN;
+}
+function nnbWeightedPick(list, rnd = Math.random) {
+    const total = list.reduce((a, c) => a + c.w, 0);
+    if (!(total > 0)) return null;
+    let x = rnd() * total;
+    for (const c of list) { x -= c.w; if (x <= 0) return c; }
+    return list[list.length - 1];
+}
+// 3 пары карт: в паре — разные разделы, все 6 разные; остывшие по возможности не берём. Приём — иногда к одному варианту
+function nnbDeckDraw(deck, nVariants = 3, rnd = Math.random) {
+    const all = deck.sections.flatMap(s => s.cards).map(c => ({ c, w: nnbDeckWeight(c) })).filter(x => x.w > 0);
+    const used = new Set();
+    const pairs = [];
+    for (let v = 0; v < nVariants; v++) {
+        const pair = [];
+        for (let k = 0; k < 2; k++) {
+            const ok = x => !used.has(x.c.key) && !pair.some(p => p.section === x.c.section);
+            let pool = all.filter(x => ok(x) && !nnbDeckCooling(x.c));
+            if (!pool.length) pool = all.filter(ok); // колода маленькая — остывание ослабляем
+            const p = nnbWeightedPick(pool, rnd);
+            if (!p) break;
+            used.add(p.c.key); pair.push(p.c);
+        }
+        pairs.push(pair);
+    }
+    const tricks = deck.tricks.filter(t => !t.ban && !(nnbDeckState().cards[t.key]?.ban));
+    const trick = tricks.length && rnd() < 0.5 ? { variant: Math.floor(rnd() * nVariants), card: tricks[Math.floor(rnd() * tricks.length)] } : null;
+    return { pairs, trick };
+}
+function nnbDeckMarkDrawn(draw) {
+    const d = nnbDeckState();
+    d.draws++;
+    for (const c of draw.pairs.flat()) { const x = d.cards[c.key] || (d.cards[c.key] = {}); x.last = d.draws; x.text = c.text; }
+    ctx().saveSettingsDebounced();
+}
+function nnbDeckRate(cards, delta) {
+    const d = nnbDeckState();
+    for (const c of cards || []) { const x = d.cards[c.key] || (d.cards[c.key] = {}); x.score = Math.max(-4, Math.min(6, (Number(x.score) || 0) + delta)); x.text = c.text; }
+    ctx().saveSettingsDebounced();
+}
+async function nnbDeckLoad() {
+    const url = `/user/files/${NNB_DECK_FILE}?t=${Date.now()}`;
+    try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (r.ok) return await r.text();
+    } catch (e) { /* ignore */ }
+    await nnbDeckSave(NNB_DECK_TEMPLATE); // колоды ещё нет — создаём пример с пояснением формата
+    return NNB_DECK_TEMPLATE;
+}
+async function nnbDeckSave(md) {
+    const bytes = new TextEncoder().encode(String(md || ''));
+    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const r = await fetch('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name: NNB_DECK_FILE, data: btoa(bin) }) });
+    if (!r.ok) throw new Error(`не удалось сохранить колоду (${r.status})`);
+}
+// новая карта — строкой в конец своего раздела (раздела нет — создаём перед «Приёмами»/«Уже сыграно»)
+function nnbDeckAppendCard(md, section, text) {
+    const lines = String(md || '').split(/\r?\n/);
+    const line = `- ${String(text).replace(/\s+/g, ' ').trim()}`;
+    let i = lines.findIndex(l => new RegExp(`^##\\s+${section.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`).test(l));
+    if (i < 0) {
+        let at = lines.findIndex(l => /^##\s+(при[её]мы|уже\s+сыграно)/i.test(l));
+        if (at < 0) at = lines.length;
+        lines.splice(at, 0, `## ${section}`, line, '');
+        return lines.join('\n');
+    }
+    let j = i + 1;
+    while (j < lines.length && !/^##\s/.test(lines[j])) j++;
+    while (j > i + 1 && !lines[j - 1].trim()) j--;
+    lines.splice(j, 0, line);
+    return lines.join('\n');
+}
+function nnbShowrunnerSpineBlock(r) {
+    return `ХРЕБЕТ ИСТОРИИ (обязателен для каждого варианта):
+${r.spine.trim() || '(пока пусто: предложи 1–2 открытых вопроса о каждом главном герое — противоречие, которое ещё не разрешено, — и 1–2 нити, которые стоит посеять)'}
+- Каждый вариант двигает хотя бы одну нить на шаг (или закрывает её) и задевает один вопрос о герое. Отдельная строка в варианте: *Нить/вопрос:*.
+- Новую нить сеять только с планом развязки: через сколько сцен и чем выстрелит.
+- Эпизод, после которого ни нить, ни вопрос не сдвинулись, не предлагать.`;
+}
+function nnbShowrunnerCardsBlock(draw, deck) {
+    const lines = draw.pairs.map((p, i) => `Вариант ${i + 1}: ${p.map(c => `«${c.text}» (${c.section})`).join(' + ')}${draw.trick?.variant === i ? `; приём: «${draw.trick.card.text}»` : ''}`);
+    const ref = deck.played.slice().sort(() => Math.random() - 0.5).slice(0, 6).map(c => `— ${c.text}`).join('\n');
+    return `СЫРЬЁ ИЗ КОЛОДЫ ИГРОКА (по паре карт на каждый вариант):
+${lines.join('\n')}
+- Карта — сырьё, а не сюжет: возьми её суть и столкни две карты между собой и с этими героями. Конкретную деталь замени на свою, из мира и характеров этой истории. Не пересказывай карту дословно.
+- Если карта ломает характер героя, замени её своей идеей того же духа и одной фразой скажи, почему.${ref ? `
+ЭТАЛОН ВКУСА (уже сыграно, НЕ повторять, только планка смешного и нежного):
+${ref}` : ''}`;
+}
+function nnbShowrunnerSplitVariants(text) {
+    const t = String(text || '');
+    const re = /(?:^|\n)\s*(?:\*\*|#+\s*)?Вариант\s*\[?(\d)\]?/gi;
+    const idx = []; let m;
+    while ((m = re.exec(t))) idx.push({ n: Number(m[1]), at: m.index });
+    return idx.map((x, i) => ({ n: x.n, text: t.slice(x.at, idx[i + 1]?.at ?? t.length).trim() }));
+}
+function nnbShowrunnerRender(text) {
+    return escapeHtml(String(text || '')).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/\n/g, '<br>');
+}
+async function openShowrunnerPopup() {
+    const st = store();
+    if (!st) return toastr.warning('Сначала открой чат', '🎬 Режиссёр');
+    const r = nnbShowrunner(st);
+    const s = settings();
+    let deckMd = await nnbDeckLoad();
+    let deck = nnbParseDeck(deckMd);
+    let draw = r.lastDraw || null;
+    let spineFresh = false;
+    let pitches = r.lastPitches || '';
+    let beats = '';
+    let busyNow = false;
+    const el = $('<div class="nnb-pop"><h3>🎬 Режиссёр</h3></div>');
+    const body = $('<div></div>');
+    el.append(body);
+    const btn = (label, fn, title = '') => $('<span class="menu_button" style="display:inline-block; width:auto; margin:4px 6px 4px 0;"></span>').text(label).attr('title', title).on('click', fn);
+    const run = async (label, fn) => {
+        if (busyNow) return;
+        busyNow = true; render(label);
+        try { await fn(); } catch (e) { if (!nnbIsStopError(e)) toastr.error(escapeHtml(e?.message || e), '🎬 Режиссёр'); }
+        finally { busyNow = false; render(); }
+    };
+    const pitchPrompt = () => `${String(s.showrunnerPrompt || '').trim() || NNB_SHOWRUNNER_DEFAULT_PROMPT}
+${r.wishes.trim() || '(пожеланий нет: опирайся на историю чата)'}
+
+${nnbShowrunnerSpineBlock(r)}
+
+${draw && draw.pairs?.some(p => p.length) ? nnbShowrunnerCardsBlock(draw, deck) : ''}`.trim();
+    const doPitches = async () => {
+        draw = nnbDeckDraw(deck);
+        nnbDeckMarkDrawn(draw);
+        const raw = await nnbDirectorGenerate(pitchPrompt(), 4096);
+        pitches = String(raw || '').trim();
+        if (!pitches) throw new Error('модель вернула пустой ответ');
+        r.lastPitches = pitches; r.lastDraw = draw; beats = '';
+        await commit();
+    };
+    const doBeats = async (n) => {
+        const v = nnbShowrunnerSplitVariants(pitches).find(x => x.n === n);
+        const d = draw || r.lastDraw;
+        if (d?.pairs?.[n - 1]) nnbDeckRate(d.pairs[n - 1], +1);
+        const prompt = `${pitchPrompt()}
+
+Твои питчи из ФАЗЫ 1:
+${pitches}
+
+Я выбрала Вариант ${n}${v ? ` («${v.text.split('\n')[0].replace(/\*/g, '').slice(0, 80)}»)` : ''}. Переходи к ФАЗЕ 2.
+После блока [Вводная: ...] дай отдельный блок, начиная со строки «ХРЕБЕТ:» — обновлённый хребет истории целиком (вопросы о героях и нити, по строке на каждый; что сдвинулось этим вариантом, что закрыто, что посеяно с планом развязки).`;
+        const raw = String(await nnbDirectorGenerate(prompt, 6144) || '').trim();
+        if (!raw) throw new Error('модель вернула пустой ответ');
+        const sp = raw.match(/(?:^|\n)\s*\**ХРЕБЕТ\**\s*:?\s*\**\s*\n([\s\S]+)$/i);
+        beats = sp ? raw.slice(0, sp.index).trim() : raw;
+        if (sp && sp[1].trim()) { r.prevSpine = r.spine; r.spine = sp[1].replace(/```/g, '').trim(); spineFresh = true; toastr.info('Хребет истории обновлён (можно поправить ниже)', '🎬 Режиссёр'); }
+        r.history.push({ at: ctx().chat?.length ?? 0, variant: v?.text?.split('\n')[0] || `Вариант ${n}`, cards: (d?.pairs?.[n - 1] || []).map(c => c.text) });
+        if (r.history.length > 30) r.history.splice(0, r.history.length - 30);
+        r.lastBeats = beats;
+        await commit();
+    };
+    const render = (busyLabel = '') => {
+        body.empty();
+        const wish = $('<label style="display:block; font-size:0.9em;">Саммари и пожелания (что сейчас в сюжете, чего хочется):<textarea class="text_pole" rows="4" style="width:100%;"></textarea></label>');
+        wish.find('textarea').val(r.wishes).on('input', function () { r.wishes = this.value; }).on('change', () => commit());
+        body.append(wish);
+        const spine = $('<details style="margin:6px 0;"><summary style="cursor:pointer;">🦴 Хребет истории этого чата (вопросы о героях и нити)</summary><textarea class="text_pole" rows="6" style="width:100%;" placeholder="Вопрос: … (противоречие героя, ещё не разрешено)&#10;Нить: что посеяно → когда и чем выстрелит"></textarea></details>');
+        if (!r.spine.trim() || spineFresh) spine.attr('open', true);
+        spine.find('textarea').val(r.spine).on('input', function () { r.spine = this.value; }).on('change', () => commit());
+        body.append(spine);
+        const nCards = deck.sections.reduce((a, x) => a + x.cards.length, 0);
+        if (busyLabel) { body.append($('<div class="nnb-note" style="padding:8px 10px;"></div>').text(`⏳ ${busyLabel}`)); return; }
+        const row = $('<div></div>');
+        row.append(btn(pitches ? '🎲 Новые питчи' : '🎲 Питчи', () => run('Режиссёр придумывает 3 варианта…', doPitches), `3 варианта по вашему промпту; к каждому 2 карты из колоды (${nCards} карт)`));
+        body.append(row);
+        if (pitches) {
+            const vs = nnbShowrunnerSplitVariants(pitches);
+            const d = draw || r.lastDraw;
+            const box = $('<div class="nnb-note" style="padding:8px 10px; margin-top:6px;"></div>');
+            if (!vs.length) box.html(nnbShowrunnerRender(pitches));
+            for (const v of vs) {
+                const card = $('<div style="margin:6px 0 10px 0;"></div>').html(nnbShowrunnerRender(v.text));
+                const used = d?.pairs?.[v.n - 1] || [];
+                if (used.length) card.append($('<div style="opacity:0.65; font-size:0.85em; margin-top:2px;"></div>').text(`🃏 ${used.map(c => c.text).join(' + ')}`));
+                const act = $('<div></div>');
+                act.append(btn(`✅ Берём вариант ${v.n}`, () => run(`Режиссёр расписывает вариант ${v.n} по битам…`, () => doBeats(v.n))));
+                if (used.length) act.append(btn('👎 карты мимо', () => { nnbDeckRate(used, -1); toastr.info('Эти карты будут выпадать реже', '🃏 Колода'); }, 'Карты этого варианта будут выпадать реже'));
+                card.append(act);
+                box.append(card);
+            }
+            body.append(box);
+        }
+        if (beats) {
+            const bb = $('<div class="nnb-note" style="padding:8px 10px; margin-top:6px;"></div>').html(nnbShowrunnerRender(beats));
+            const intro = beats.match(/\[Вводная:[\s\S]*?\](?=\s*(?:$|\n))/i)?.[0] || beats.match(/\[Вводная:[\s\S]*\]/i)?.[0];
+            if (intro) bb.append($('<div></div>').append(btn('📋 Вставить вводную в поле ввода', () => { $('#send_textarea').val(intro).trigger('input'); toastr.success('Вводная в поле ввода — отправьте, когда будете готовы', '🎬 Режиссёр'); })));
+            body.append(bb);
+        }
+        // колода
+        const dk = $('<details style="margin-top:8px;"><summary style="cursor:pointer;"></summary></details>');
+        dk.find('summary').text(`🃏 Колода: ${nCards} карт, приёмов ${deck.tricks.length}, эталонов ${deck.played.length}`);
+        const ds = nnbDeckState();
+        for (const sec of deck.sections) {
+            dk.append($('<div style="font-weight:600; margin-top:6px;"></div>').text(sec.name));
+            for (const c of sec.cards) {
+                const x = ds.cards[c.key] || {};
+                const tags = [c.fire ? '🔥' : '', c.sleep ? '💤' : '', (c.ban || x.ban) ? '⛔' : '', Number(x.score) ? `${x.score > 0 ? '+' : ''}${x.score}` : '', nnbDeckCooling(c) ? '❄' : ''].filter(Boolean).join(' ');
+                const line = $('<div style="font-size:0.88em; margin:2px 0;"></div>').text(`${c.text}${tags ? `  ${tags}` : ''}`);
+                line.append($('<span style="cursor:pointer; margin-left:6px;" title="Чаще">👍</span>').on('click', () => { nnbDeckRate([c], +1); render(); }));
+                line.append($('<span style="cursor:pointer; margin-left:4px;" title="Реже">👎</span>').on('click', () => { nnbDeckRate([c], -1); render(); }));
+                line.append($('<span style="cursor:pointer; margin-left:4px;" title="Больше не брать / вернуть"></span>').text(x.ban ? '↩' : '⛔').on('click', () => { const y = ds.cards[c.key] || (ds.cards[c.key] = {}); y.ban = !y.ban; y.text = c.text; ctx().saveSettingsDebounced(); render(); }));
+                dk.append(line);
+            }
+        }
+        const add = $('<div style="margin-top:8px;"><select class="text_pole" style="width:auto; display:inline-block;"></select> <input class="text_pole" style="width:60%; display:inline-block;" placeholder="Новая карта одной строкой"></div>');
+        for (const sec of deck.sections) add.find('select').append($('<option></option>').val(sec.name).text(sec.name));
+        add.find('select').append('<option value="__new">+ новый раздел…</option>');
+        add.append(btn('➕ Добавить', async () => {
+            const text = String(add.find('input').val() || '').trim();
+            if (!text) return;
+            let sec = add.find('select').val();
+            if (sec === '__new') { sec = String(window.prompt('Название раздела') || '').trim(); if (!sec) return; }
+            try {
+                deckMd = nnbDeckAppendCard(await nnbDeckLoad(), sec, text);
+                await nnbDeckSave(deckMd);
+                deck = nnbParseDeck(deckMd);
+                toastr.success('Карта добавлена в колоду', '🃏 Колода');
+                render();
+            } catch (e) { toastr.error(escapeHtml(e?.message || e), '🃏 Колода'); }
+        }));
+        add.append(btn('🔄 Перечитать файл', async () => { deckMd = await nnbDeckLoad(); deck = nnbParseDeck(deckMd); render(); }, `Если правили файл user/files/${NNB_DECK_FILE} вручную`));
+        dk.append(add);
+        dk.append($('<div style="opacity:0.65; font-size:0.82em; margin-top:4px;"></div>').text(`Файл колоды: data/<пользователь>/user/files/${NNB_DECK_FILE} — личный, в расширение и на GitHub не попадает. ❄ — карта остывает (недавно выпадала).`));
+        body.append(dk);
+        // промпт режиссёра
+        const pr = $('<details style="margin-top:6px;"><summary style="cursor:pointer;">✍️ Промпт режиссёра (ваш, для всех чатов)</summary><textarea class="text_pole" rows="10" style="width:100%;"></textarea></details>');
+        pr.find('textarea').val(String(s.showrunnerPrompt || '').trim() || NNB_SHOWRUNNER_DEFAULT_PROMPT).on('change', function () {
+            const v = String(this.value || '').trim();
+            s.showrunnerPrompt = v === NNB_SHOWRUNNER_DEFAULT_PROMPT.trim() ? '' : v;
+            ctx().saveSettingsDebounced();
+        });
+        pr.append($('<div style="opacity:0.65; font-size:0.82em;"></div>').text(`Подключение: ${nnbDirectorSourceLabel()} (как у режиссёра задумок). Хребет и карты Блокнот добавляет к промпту сам.`));
+        body.append(pr);
+        body.append($('<div style="margin-top:8px; font-size:0.85em;"></div>').append($('<a href="javascript:void(0)">Старый режиссёр задумок (линии и баланс)…</a>').on('click', () => openDirectorPopup())));
+    };
+    render();
+    openPopup(el, true);
+}
+
 const NNB_DIR_GENRE_RU = { plot: 'сюжет', drama: 'драма', comedy: 'комедия', fluff: 'уют и нежность', angst: 'ангст', chaos: 'хаос', slice: 'повседневность' };
 // Палочка → «🎬 Режиссёр»: подключение, шёпот, жанр и линия, текущая сцена, «придумать сейчас», «добавить задумки»
 async function openDirectorPopup() {
@@ -24276,7 +24622,7 @@ function addMenuItems() {
         menu.append(item('nnb_menu_scene', 'fa-image', 'Сцена / Комикс: нарисовать', () => showScenePopup(undefined, true)));
         menu.append(item('nnb_menu_ff', 'fa-forward', 'Дальше: следующее событие', fastForward));
         menu.append(item('nnb_menu_wardrobe', 'fa-shirt', 'Гардероб: подобрать образ', openWardrobeFromMenu));
-        menu.append(item('nnb_menu_director', 'fa-clapperboard', '🎬 Режиссёр', () => openDirectorPopup()));
+        menu.append(item('nnb_menu_director', 'fa-clapperboard', '🎬 Режиссёр', () => openShowrunnerPopup()));
         menu.append(item('nnb_menu_stop', 'fa-stop', '⏹ Остановить генерации блокнота', () => nnbStopAll()));
         menu.append(item('nnb_menu_more', 'fa-ellipsis', 'Ещё…', () => openMoreActionsPopup()));
     }
