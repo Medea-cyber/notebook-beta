@@ -19616,10 +19616,10 @@ function nnbDeckRate(cards, delta) {
 }
 async function nnbDeckLoad() {
     const url = `/user/files/${NNB_DECK_FILE}?t=${Date.now()}`;
-    try {
-        const r = await fetch(url, { cache: 'no-store' });
-        if (r.ok) return await r.text();
-    } catch (e) { /* ignore */ }
+    // шаблон пишем ТОЛЬКО когда файла точно нет (404); при сбое сети или сервера колоду не трогаем
+    const r = await fetch(url, { cache: 'no-store' });
+    if (r.ok) return await r.text();
+    if (r.status !== 404) throw new Error(`колода не прочиталась (${r.status}), файл не трогаю`);
     await nnbDeckSave(NNB_DECK_TEMPLATE); // колоды ещё нет — создаём пример с пояснением формата
     return NNB_DECK_TEMPLATE;
 }
@@ -19715,7 +19715,9 @@ async function openShowrunnerPopup() {
     if (!st) return toastr.warning('Сначала открой чат', '🎬 Режиссёр');
     const r = nnbShowrunner(st);
     const s = settings();
-    let deckMd = await nnbDeckLoad();
+    const chatAtOpen = ctx().chatId;
+    let deckMd;
+    try { deckMd = await nnbDeckLoad(); } catch (e) { return toastr.error(escapeHtml(e?.message || e), '🃏 Колода'); }
     let deck = nnbParseDeck(deckMd);
     let busyNow = false;
     let spineFresh = false;
@@ -19736,6 +19738,7 @@ async function openShowrunnerPopup() {
         nnbDeckMarkDrawn(draw);
         const raw = String(await nnbDirectorGenerate(nnbShowrunnerIdeasPrompt(r, draw, deck), 8192) || '').trim();
         if (!raw) throw new Error('модель вернула пустой ответ');
+        if (ctx().chatId !== chatAtOpen) throw new Error('пока режиссёр думал, чат сменился: идеи не сохранены');
         r.ideas = { raw, draw }; r.episode = null;
         await commit();
     };
@@ -19743,6 +19746,7 @@ async function openShowrunnerPopup() {
         if (idea.cards?.length) nnbDeckRate(idea.cards, +1);
         const raw = String(await nnbDirectorGenerate(nnbShowrunnerEpisodePrompt(r, idea, s), 8192) || '').trim();
         if (!raw) throw new Error('модель вернула пустой ответ');
+        if (ctx().chatId !== chatAtOpen) throw new Error('пока режиссёр думал, чат сменился: серия не сохранена');
         const sp = raw.match(/(?:^|\n)[ \t#*]*ХРЕБЕТ[ \t*]*:?[ \t*]*\n([\s\S]+)$/i);
         const text = sp ? raw.slice(0, sp.index).replace(/[\s-]+$/, '').trim() : raw;
         if (sp && sp[1].trim()) { r.prevSpine = r.spine; r.spine = sp[1].replace(/```/g, '').trim(); spineFresh = true; toastr.info('Хребет истории обновлён (можно поправить)', '🎬 Режиссёр'); }
@@ -19839,7 +19843,7 @@ async function openShowrunnerPopup() {
                 render();
             } catch (e) { toastr.error(escapeHtml(e?.message || e), '🃏 Колода'); }
         }));
-        add.append(btn('🔄 Перечитать файл', async () => { deckMd = await nnbDeckLoad(); deck = nnbParseDeck(deckMd); render(); }, `Если правили файл user/files/${NNB_DECK_FILE} вручную`));
+        add.append(btn('🔄 Перечитать файл', async () => { try { deckMd = await nnbDeckLoad(); deck = nnbParseDeck(deckMd); render(); } catch (e) { toastr.error(escapeHtml(e?.message || e), '🃏 Колода'); } }, `Если правили файл user/files/${NNB_DECK_FILE} вручную`));
         dk.append(add);
         dk.append($('<div style="opacity:0.65; font-size:0.82em; margin-top:4px;"></div>').text(`Файл колоды: data/<пользователь>/user/files/${NNB_DECK_FILE}: личный, в расширение и на GitHub не попадает. ❄: карта остывает (выпадала в последние ${NNB_DECK_COOLDOWN} раскладки).`));
         body.append(dk);
