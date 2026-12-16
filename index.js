@@ -24729,6 +24729,3 @@ jQuery(async () => {
     renderWelcomeUsageWidgetSoon();
     scheduleAutoChatImageOptimization();
 });
-
-
-
