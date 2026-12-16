@@ -10896,6 +10896,56 @@ function nnbAdjustCharInteraction(caps, basePrompt) {
             out.notes.push('откровенный кадр пары: каждому запрет на чужую анатомию');
         }
     }
+    // 1г) взгляд: двое в кадре смотрят друг на друга, а не в камеру (просьба пользователя 16.12). Не в POV и не в кадре без голов
+    const baseLow = String(basePrompt || '').toLowerCase();
+    if (out.caps.length >= 2 && !/\bpov\b/.test(baseLow) && !/\b(?:head out of frame|face out of frame)\b/.test(baseLow)) {
+        const gazeRe = /\b(?:looking at (?:another|each other|him|her|partner|[a-z' ]{1,20})|eye contact|looking (?:down|up|away|back|to the side|ahead|afar)|closed eyes|eyes closed|blindfold(?:ed)?|facing away|from behind|kiss(?:ing)?|french kiss|sleeping|asleep|sleepy(?: eyes)?|yawning|reading|crying|covering (?:own )?face|hands over (?:own )?face)\b/i;
+        let fixed = 0;
+        out.caps = out.caps.map((c, i) => {
+            let x = c.split(',').filter(t => !/^\s*(?:looking at viewer|looking at camera|facing viewer)\s*$/i.test(t)).join(',');
+            if (x !== c) fixed++;
+            if (!gazeRe.test(x.replace(/\blooking at viewer\b/gi, ''))) { x += ', looking at another'; fixed++; }
+            out.negs[i].push('looking at viewer');
+            return x;
+        });
+        if (fixed) out.notes.push('взгляд: друг на друга, не в камеру');
+    }
+    // 1д) лица в откровенном кадре: не одно и то же «blush» — у ведущего и ведомого разные выражения; подсказки из текста поста
+    if (out.caps.length === 2 && /\b(?:sex|vaginal|penetration|fellatio|cunnilingus|handjob|paizuri|pegging|facesitting|footjob|69)\b/.test(`${baseLow}, ${out.caps.join(', ').toLowerCase()}`)
+        && !/\b(?:head out of frame|face out of frame)\b/.test(baseLow)) {
+        const allL = `${baseLow}, ${out.caps.join(', ').toLowerCase()}`;
+        const bi = out.caps.findIndex(isBoy), gi = out.caps.findIndex(isGirl);
+        const leader = /\b(?:femdom|girl on top|cowgirl position|pegging|facesitting|dominatrix)\b/.test(allL) ? gi
+            : /\b(?:boy on top|missionary|doggystyle|sex from behind|prone bone|mating press|full nelson)\b/.test(allL) ? bi : -1;
+        const exprRe = /\b(?:smirk|smile|smiling|grin|blush|open mouth|parted lips|half-closed eyes|heavy breathing|tears|teary eyes|crying|moaning|biting lip|tongue out|drooling|furrowed brows|trembling|sweat|ahegao|closed eyes|frown|pout|gasp)\b/i;
+        const POOL_LEAD = ['smirk', 'seductive smile', 'half-closed eyes', 'biting lip', 'parted lips', 'flushed', 'sweat', 'confident'];
+        const POOL_RECV = ['blush', 'open mouth', 'heavy breathing', 'teary eyes', 'furrowed brows', 'trembling', 'half-closed eyes', 'drooling', 'sweat', 'moaning', 'tongue out'];
+        const POOL_MUT = ['blush', 'parted lips', 'half-closed eyes', 'heavy breathing', 'sweat', 'furrowed brows', 'biting lip', 'open mouth', 'moaning'];
+        const t = nnbRuNorm(nnbPoseTextCtx || '');
+        const cues = [];
+        if (/(скул|стон|всхлип)/.test(t)) cues.push('moaning');
+        if (/(слез|плач)/.test(t)) cues.push('tears');
+        if (/(кусает\s+губ|прикусил[а-я]*\s+губ|закусил[а-я]*\s+губ)/.test(t)) cues.push('biting lip');
+        if (/(дрож|трясет)/.test(t)) cues.push('trembling');
+        if (/(красне|покраснел|румян)/.test(t)) cues.push('blush');
+        if (/(зажмур)/.test(t)) cues.push('closed eyes');
+        const hash = str => { let h = 0; for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+        const pick = (pool, seed, n, have) => { const res = []; const list = pool.filter(x => !have.includes(x)); let h = hash(seed); while (res.length < n && list.length) { res.push(list.splice(h % list.length, 1)[0]); h = hash(String(h)); } return res; };
+        const added = [];
+        out.caps = out.caps.map((c, i) => {
+            const have = c.toLowerCase().split(/\s*,\s*/);
+            if (have.filter(x => exprRe.test(x)).length >= 2) return c;
+            if (/\b(?:head out of frame|face out of frame)\b/i.test(c)) return c; // лица в кадре нет
+            const role = leader < 0 ? 'mut' : i === leader ? 'lead' : 'recv';
+            const pool = role === 'lead' ? POOL_LEAD : role === 'recv' ? POOL_RECV : POOL_MUT;
+            const fromText = role === 'lead' ? [] : cues.filter(x => !have.includes(x));
+            const add = [...fromText.slice(0, 2), ...pick(pool, `${baseLow}|${c}`, Math.max(0, 3 - Math.min(2, fromText.length)), [...have, ...fromText])];
+            if (!add.length) return c;
+            added.push(`${i + 1}: ${add.join(', ')}`);
+            return `${c}, ${add.join(', ')}`;
+        });
+        if (added.length) out.notes.push(`лица в откровенном кадре — ${added.join(' | ')}`);
+    }
     // 2) контакт — без точек «слева/справа»
     if (NNB_CONTACT_RE.test(`${basePrompt || ''}, ${out.caps.join(', ')}`)) { out.useCoords = false; out.notes.push('контакт: без точек'); }
     // 3) женская одежда на парне: crossdressing ему, эта одежда — в негатив девушке
@@ -11101,6 +11151,7 @@ function nnbIntimateFramesToExplicit(raw, pageText) {
     if (idx < 0) { const ps = lines.map((l, i) => (isPanel(l) ? i : -1)).filter(i => i >= 0); idx = ps.length >= 2 ? ps[ps.length - 1] : -1; }
     if (idx < 0) return out;
     lines[idx] = lines[idx].replace(/^([\s>*_#-]*(?:\d+[.)]\s*)?PANEL\s*\d+\s*[:：.)—–-]?\s*)(?:\[(?:REACTION|DETAIL|HANDS|OBJECT)\]\s*)?/i, `$1[EXPLICIT] nsfw, explicit, ${nnbIntimatePairCount(info.tags)}${info.tags}, `);
+    lines[idx] = nnbDedupeExplicitLines(lines[idx]);
     logImageDiag('🛡 Модель не отметила интимный кадр — отмечен сам по словарю', lines[idx].slice(0, 300));
     return lines.join('\n');
 }
@@ -13626,7 +13677,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const cleanPanelCaps = isMonoComic
                     ? (parsedPanel.charCaptions || []).map(c => enforceMonochromeMangaPrompt(c, false))
                     : parsedPanel.charCaptions;
-                const frameRefs = buildRefsForSingleComicFrame(refs, cleanRawFrame, cleanPanelCaps, fIdx, who);
+                let frameRefs = buildRefsForSingleComicFrame(refs, cleanRawFrame, cleanPanelCaps, fIdx, who);
                 let validatedFramePrompt = isNai ? validateComicFrameBeforeNai(framePrompt, frameRefs, fIdx) : framePrompt;
                 // Слоты героев не дошли до NovelAI (кадр-деталь или одиночный), а внешность из общего текста уже убрана под слоты —
                 // возвращаем приметы слотов в текст кадра, иначе рисуется незнакомец (Марен блондинкой без ушей)
@@ -13661,6 +13712,12 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                 const stitchLayout = isWebtoonStrip ? null : nnbFindPageLayout(activeComicOpts.pageLayoutId, framesToDraw.length);
                 const frameOrient = isWebtoonStrip ? 'square'
                     : (stitchLayout ? nnbFrameOrientForRect(nnbStitchRectsPx(stitchLayout.rects, framesToDraw.length)[fIdx], isNai) : (isWideRowFrame ? 'landscape' : 'portrait'));
+                // одиночный кадр на странице, где героев больше одного: герой смотрит на собеседника/в сторону, а не в камеру (16.12)
+                if (isNai && /\bsolo\b/i.test(validatedFramePrompt) && !/\bpov\b/i.test(validatedFramePrompt) && Array.isArray(cast) && cast.length >= 2) {
+                    validatedFramePrompt = validatedFramePrompt.split(',').filter(t => !/^\s*(?:looking at viewer|looking at camera|facing viewer)\s*$/i.test(t)).join(',').replace(/^\s*,\s*/, '');
+                    frameRefs = frameRefs || { images: [], extraNeg: '', charCaptions: [], note: '' };
+                    frameRefs.extraNeg = [frameRefs.extraNeg, 'looking at viewer'].filter(Boolean).join(', ');
+                }
                 logImageDiag(`Комикс-полоса: рисуем кадр ${fIdx + 1} из ${framesToDraw.length} (${frameOrient}, слотов CHAR: ${frameRefs?.charCaptions?.length || 0}, образцов лиц: ${frameRefs?.images?.length || 0}${!isNai && !settings().imageRef ? ' — галочка «Аватарки как образец лиц» выключена' : ''})`, validatedFramePrompt);
                 say(`🎨 Рисую кадр манхвы ${fIdx + 1} из ${framesToDraw.length}…`);
                 const fUrl = await withSharedKeyRetry(async () => {
