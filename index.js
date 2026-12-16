@@ -6243,6 +6243,11 @@ function sanitizeNovelAiPositiveAndNegative(posPrompt, negPrompt) {
     return { pos, neg };
 }
 
+function nnbFrontCowgirlNeg(prompt) {
+    const t = String(prompt || '').toLowerCase();
+    return (/\bcowgirl position\b|\bgirl on top\b/.test(t) && /\bfrom below\b/.test(t) && /\bnavel\b/.test(t) && /\bhead out of frame\b/.test(t) && !/\breverse\b/.test(t))
+        ? 'ass, from behind, back, ass focus, back focus, reverse cowgirl position' : '';
+}
 async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     const s = settings();
     const model = String(s.naiModel || 'nai-diffusion-5-full-medium').trim();
@@ -6263,6 +6268,8 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     if (refs?.extraNeg) {
         baseNeg = [baseNeg, refs.extraNeg].filter(Boolean).join(', ');
     }
+    const frontCgNeg = nnbFrontCowgirlNeg(prompt);
+    if (frontCgNeg) { baseNeg = [baseNeg, frontCgNeg].filter(Boolean).join(', '); logImageDiag('🔞 Наездница лицом к нему: запрет на вид сзади'); }
     const sanitized = sanitizeNovelAiPositiveAndNegative(prompt, baseNeg);
     let negPrompt = sanitized.neg;
     const cleanPrompt = sanitized.pos.replace(/\s+/g, ' ').trim();
@@ -10117,7 +10124,13 @@ function nnbNsfwExplicitCloseup(rawPrompt) {
     const girl = hasGirl || add.includes('1girl');
     if (boy && girl && !/\bhetero\b/.test(low)) add.push('hetero');
     const framing = ['close-up', 'uncensored']; // без «uncensored» NovelAI прячет или размывает гениталии
-    if (!oral) framing.push('lower body', 'head out of frame');
+    // наездница лицом к нему: с «lower body» NovelAI рисует её со спины (0 из 8, 15.12); «живот, снизу» — 4 из 4 лицом к нему.
+    // Запреты на вид сзади добавляет drawViaNovelAi (nnbFrontCowgirlNeg)
+    const frontCg = !oral && /\b(?:cowgirl position|girl on top)\b/.test(low) && !/\b(?:reverse cowgirl[a-z ]*|reverse upright straddle|from behind|sex from behind|doggystyle|ass focus|pegging)\b/.test(low);
+    if (frontCg) {
+        p = p.replace(/\b(?:lower body|from side|from behind)\b\s*,?/gi, '');
+        framing.push('head out of frame', 'navel', 'stomach', 'from below');
+    } else if (!oral) framing.push('lower body', 'head out of frame');
     else {
         // оральный: голова того, кто ласкает, должна быть в кадре (иначе остаются одни руки); лицо второго — за кадром
         p = p.replace(/\b(?:head out of frame|face out of frame|cropped head|headless)\b\s*,?/gi, '');
@@ -10984,6 +10997,17 @@ function nnbSoftenWriterRequest(req) {
 // ответ модели: кадр [INTIMATE N] → [EXPLICIT] с тегами из словаря; если модель кадр не отметила, а акт на странице есть — отмечаем сами
 // пара в откровенном кадре: без «1girl, 1boy» Блокнот не находит героев и не даёт им приметы (хвост, кожа) — выходят безымянные тела
 function nnbIntimatePairCount(tags) { return /^\s*hetero\b/i.test(String(tags || '')) ? '1girl, 1boy, ' : ''; }
+// модель иногда дописывает после [INTIMATE N] свои теги, в т.ч. 1boy, 1girl: повтор счёта превращался в «2girls, 2boys» и герои терялись (15.12)
+function nnbDedupeExplicitLines(txt) {
+    return String(txt || '').split('\n').map(line => {
+        const m = line.match(/^(.*?\[EXPLICIT\]\s*)(.*)$/i);
+        if (!m) return line;
+        const [body, ...rest] = m[2].split('||');
+        const seen = new Set(); const kept = [];
+        for (const t of body.split(',')) { const k = t.trim().toLowerCase(); if (!k) continue; if (seen.has(k)) continue; seen.add(k); kept.push(t.trim()); }
+        return m[1] + kept.join(', ') + (rest.length ? ' ||' + rest.join('||') : '');
+    }).join('\n');
+}
 // чья шея/запястья в крупном плане: «застёгивает на его шее» — его. Без этого NovelAI рисует шею тому, чьи руки в кадре
 function nnbDetailOwnerGender(frame, text) {
     const f = String(frame || '');
@@ -11012,6 +11036,7 @@ function nnbIntimateFramesToExplicit(raw, pageText) {
         if (!info || !info.tags) return '[REACTION] ';
         return `[EXPLICIT] nsfw, explicit, ${nnbIntimatePairCount(info.tags)}${info.tags}, `;
     });
+    if (hit) out = nnbDedupeExplicitLines(out);
     if (hit) { logImageDiag(`🛡 Откровенный кадр собран по словарю (${hit})`, out.split('\n').filter(l => /\[EXPLICIT\]/.test(l)).join(' | ').slice(0, 500)); return out; }
     if (/\[EXPLICIT\]/i.test(out) || !nnbRuIsExplicit(pageNorm)) return out;
     const info = fallback();
@@ -24593,4 +24618,5 @@ jQuery(async () => {
     renderWelcomeUsageWidgetSoon();
     scheduleAutoChatImageOptimization();
 });
+
 
