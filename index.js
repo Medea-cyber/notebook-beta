@@ -10795,16 +10795,28 @@ const NNB_POSE_DETAILS = [
     { ru: /за\s+подбород/, frame: /\b(?:chin|face|looking up|eye contact)\b/i, actor: "hand on another's chin", receiver: 'chin grab, looking up' },
     { ru: /(?:тян|дерг|потян|схват)[а-я]*\s+(?:его|ее)?\s*за\s+волос/, frame: /\bhair\b/i, actor: "pulling another's hair", receiver: 'hair pull, head tilted back' },
     { ru: /цел[уо][а-я]*\s+(?:его|ее)\s+в\s+шею/, frame: /\bkiss/i, actor: 'kissing neck', receiver: 'neck kiss' },
+    // энциклопедия поз (encyclopedia/poses_toys.md), 16.12. pron: 'actor' — местоимение называет того, кто делает («ей на колени» — колени её)
+    { ru: /(?:упер|упир|опер|опир)[а-я]*\s+(?:рукой|ладонью|руками|ладонями|локтем)\s+в\s+стену\s+(?:рядом|по\s+обе\s+стороны|над)/, frame: /\b(?:wall|kabedon)\b/i, actor: 'kabedon, hand on wall', receiver: 'against wall, looking up' },
+    { ru: /(?:подхватил|взял|понес|подняла|поднял)[а-я]*\s+(?:его|ее)\s+на\s+рук/, frame: /\b(?:carry|carrying|carried|princess carry|held)\b/i, actor: 'princess carry, carrying', receiver: 'being carried' },
+    { ru: /(?:положил[а-я]*|лег|легла|лежит|опустил[а-я]*)\s+(?:голову\s+)?(?:ей|ему)\s+на\s+колени|голов[а-я]*\s+(?:у\s+)?(?:нее|него)\s+на\s+коленях/, pron: 'actor', frame: /\b(?:lap pillow|lying|head on lap|on lap|lap)\b/i, actor: 'lap pillow, sitting', receiver: "head on another's lap, lying" },
+    { ru: /обнял[а-я]*\s+(?:его|ее)\s+сзади|обнима[а-я]*\s+(?:его|ее)\s+сзади/, frame: /\b(?:hug|hugging|embrac[a-z]*)\b/i, actor: 'hug from behind', receiver: 'being hugged' },
+    { ru: /(?:укусил|прикусил|кусает|прикусывает)[а-я]*\s+(?:его|ее)\s+(?:за\s+)?(?:шею|плечо|ухо|губу|загривок|ключиц)|засос[а-я]*\s+на\s+(?:его|ее)\s+(?:шее|ключиц)|оставил[а-я]*\s+(?:ему|ей)\s+засос/, frame: /\b(?:bit[a-z]*|neck|hickey|kiss[a-z]*)\b/i, actor: 'biting', receiver: 'bite mark, hickey' },
+    { ru: /завязал[а-я]*\s+(?:ему|ей)\s+глаза|повязк[а-я]*\s+на\s+(?:его|ее)\s+глаз/, frame: /\bblindfold/i, actor: '', receiver: 'blindfold', strip: /\bblindfold(?:ed)?\b/i },
+    { ru: /(?:пристегнул|сковал|защелкнул)[а-я]*\s+(?:наручник[а-я]*\s+на\s+)?(?:его|ее)|наручник[а-я]*\s+на\s+(?:его|ее)\s+запяст/, frame: /\b(?:handcuff[a-z]*|cuffs|bound wrists|bound)\b/i, actor: '', receiver: 'handcuffs, bound wrists', strip: /\b(?:handcuffs|cuffs|bound wrists)\b/i },
+    { ru: /(?:тян|дерн|потян|держ|ведет)[а-я]*\s+(?:его|ее)\s+(?:за\s+)?(?:на\s+)?поводк?[а-я]*|пристегнул[а-я]*\s+поводок\s+к\s+(?:его|ее)/, frame: /\bleash/i, actor: 'holding leash, leash pull', receiver: 'leash, collar', strip: /\b(?:collar|leash)\b/i },
+    { ru: /кляп[а-я]*\s+(?:ему|ей)\s+в\s+рот|вставил[а-я]*\s+(?:ему|ей)\s+кляп/, frame: /\bgag/i, actor: '', receiver: 'gag', strip: /\b(?:ball )?gag(?:ged)?\b/i },
+    { ru: /(?:шлепн|отшлепал|шлепает)[а-я]*\s+(?:его|ее)/, frame: /\b(?:spank[a-z]*|ass|butt|from behind)\b/i, actor: 'spanking', receiver: 'spanked' },
 ];
 let nnbPoseTextCtx = ''; // текст поста/страницы, которую сейчас рисуем
 function nnbPoseDetailAdds(caps, postText) {
     const adds = caps.map(() => []);
+    const strips = caps.map(() => []);
     const notes = [];
-    if (caps.length !== 2 || !postText) return { adds, notes };
+    if (caps.length !== 2 || !postText) return { adds, notes, strips };
     const isBoy = c => /\b1boy\b/i.test(c) && !/\b1girl\b/i.test(c);
     const isGirl = c => /\b1girl\b/i.test(c) && !/\b1boy\b/i.test(c);
     const bi = caps.findIndex(isBoy), gi = caps.findIndex(isGirl);
-    if (bi < 0 || gi < 0) return { adds, notes };
+    if (bi < 0 || gi < 0) return { adds, notes, strips };
     const all = caps.join(', ');
     for (const sent of String(postText).split(/(?<=[.!?…])\s+|\n+/)) {
         const t = nnbRuNorm(sent);
@@ -10813,16 +10825,19 @@ function nnbPoseDetailAdds(caps, postText) {
             if (!m || !d.frame.test(all)) continue;
             // кому делают: «его» — ему, «ее» — ей; если не понять — пропускаем
             const near = t.slice(Math.max(0, m.index - 30), m.index + m[0].length + 10);
-            const recv = /(?<![а-я])его(?![а-я])/.test(near) ? bi : /(?<![а-я])ее(?![а-я])/.test(near) ? gi : -1;
-            if (recv < 0) continue;
-            const act = recv === bi ? gi : bi;
+            const named = /(?<![а-я])(?:его|ему|него|нему)(?![а-я])/.test(near) ? bi : /(?<![а-я])(?:ее|ей|нее|ней)(?![а-я])/.test(near) ? gi : -1;
+            if (named < 0) continue;
+            const other = named === bi ? gi : bi;
+            const recv = d.pron === 'actor' ? other : named;
+            const act = d.pron === 'actor' ? named : other;
+            if (d.strip) strips[act].push(d.strip);
             const has = (i, tag) => new RegExp(`(^|,)\\s*${tag.split(',')[0].trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*(,|$)`, 'i').test(caps[i] + ', ' + adds[i].join(', '));
-            if (!has(act, d.actor)) adds[act].push(d.actor);
+            if (d.actor && !has(act, d.actor)) adds[act].push(d.actor);
             if (!has(recv, d.receiver)) adds[recv].push(d.receiver);
-            notes.push(`поза из текста: ${d.actor.split(',')[0]} (${act + 1}→${recv + 1})`);
+            notes.push(`поза из текста: ${(d.actor || d.receiver).split(',')[0]} (${act + 1}→${recv + 1})`);
         }
     }
-    return { adds, notes };
+    return { adds, notes, strips };
 }
 function nnbAdjustCharInteraction(caps, basePrompt) {
     const list = (Array.isArray(caps) ? caps : []).map(c => String(c || ''));
@@ -10866,6 +10881,7 @@ function nnbAdjustCharInteraction(caps, basePrompt) {
     }
     // 1б) детали позы из текста поста (запястья над головой и т. п.)
     const pd = nnbPoseDetailAdds(out.caps, nnbPoseTextCtx);
+    (pd.strips || []).forEach((rs, i) => rs.forEach(re => { out.caps[i] = out.caps[i].split(',').filter(t => !re.test(t.trim())).join(',').replace(/,\s*,+/g, ', ').replace(/^\s*,\s*|\s*,\s*$/g, ''); }));
     pd.adds.forEach((a, i) => { if (a.length) out.caps[i] += `, ${a.join(', ')}`; });
     out.notes.push(...pd.notes);
     // 1в) откровенный кадр пары (hetero): каждому запрет на чужую анатомию — иначе NovelAI их путает (проверено 15.12 на POV).
@@ -10904,9 +10920,14 @@ const NNB_RU_EXPLICIT_SENT_RE = /((?<![а-я])член(?![а-я]*\s+(?:отря�
 // акты: по ним выбираются теги откровенного кадра и мягкая подпись для модели
 const NNB_INTIMATE_ACTS = [
     { id: 'fellatio', re: /((?<![а-я])минет|(?<![а-я])отсос|взял[а-я]*\s+(?:его\s+)?(?:его|член[а-я]*)\s+(?:глубоко\s+)?в\s+рот|сосал[а-я]*\s+(?:его|член)|губами\s+(?:по\s+)?член|провел[а-я]*\s+языком\s+снизу)/, tags: 'hetero, fellatio, oral, penis', soft: 'она стоит на коленях перед ним, склонившись к нему' },
+    { id: 'facesitting', re: /((?:сел|сад)[а-я]*\s+(?:ему\s+)?на\s+(?:его\s+)?лицо|оседлал[а-я]*\s+(?:его\s+)?лицо|сидит\s+(?:у\s+него\s+)?на\s+(?:его\s+)?лице)/, tags: 'hetero, facesitting, cunnilingus, femdom', soft: 'она сидит над его лицом' },
     { id: 'cunnilingus', re: /((?<![а-я])куни(?!ц)|лизал[а-я]*\s+(?:ее|ей)|ласкал[а-я]*\s+ее\s+(?:языком|ртом|губами)|языком\s+(?:между|в\s+ней|по\s+ее)|прижался\s+губами\s+к\s+(?:ее\s+)?(?:лону|киске|промежност|внутренней\s+стороне\s+бедра))/, tags: 'hetero, cunnilingus, oral, pussy, licking', soft: 'он на коленях перед ней, склонившись к её бёдрам' },
     { id: 'handjob', re: /((?:рукой|ладонью|пальцами)\s+[^.!?]{0,25}член|обхватил[а-я]*\s+[^.!?]{0,12}член|дрочил)/, tags: 'hetero, handjob, penis', soft: 'она ласкает его рукой' },
     { id: 'fingering', re: /(пальц[а-я]*\s+(?:в\s+ней|в\s+нее|внутр)|ввел[а-я]*\s+[^.!?]{0,15}пальц)/, tags: 'hetero, fingering, pussy', soft: 'он ласкает её рукой' },
+    { id: 'pegging', re: /(страпон|пеггинг|(?:вошла|входила|входит|входя)\s+в\s+него)/, tags: 'hetero, femdom, pegging, strap-on, anal', soft: 'она позади него, ведёт она' },
+    { id: 'paizuri', re: /(член[а-я]*\s+[^.!?]{0,30}между\s+(?:ее\s+|своих\s+|ее\s+)?груд|между\s+(?:ее\s+|своих\s+)?груд[а-я]*\s+[^.!?]{0,30}член|пайзури)/, tags: 'hetero, paizuri, penis, breasts', soft: 'она ласкает его грудью' },
+    { id: 'footjob', re: /(ступн[а-я]*\s+[^.!?]{0,30}член|член[а-я]*\s+[^.!?]{0,30}ступн|футджоб)/, tags: 'hetero, footjob, penis, feet', soft: 'она ласкает его ступнями' },
+    { id: '69', re: /(валетом|позици[а-я]*\s+69|(?<![0-9])69(?![0-9]))/, tags: 'hetero, 69, fellatio, cunnilingus', soft: 'они ласкают друг друга ртом' },
     { id: 'anal', re: /((?<![а-я])анал|\bв\s+(?:ее\s+)?(?:зад\b|попк|анус))/, tags: 'hetero, anal, penis, ass', soft: 'они близки, он сзади' },
     { id: 'sex', re: /(опуска(?:ется|лась|ясь)\s+на\s+него(?:\s+сверху)?[^.!?]{0,30}(?:до\s+конца|начина[а-я]*\s+двигат)|двигаться,?\s+сама\s+задавая\s+ритм|вош[её]л\s+в\s+не[её]|входил\s+в\s+не[её]|вход(?:ит|я)\s+в\s+не[её]|двигал[а-я]*\s+(?:в\s+ней|на\s+нем|внутри)|внутри\s+не[её]\b|опустилась\s+на\s+него|насади|насажива|оседлал[а-я]*\s+(?:его|бедр)|взял[а-я]*\s+ее\s+(?:\S+\s+)?сзади|(?<![а-я])трах|(?<![а-я])ебал|(?<![а-я])ебет|выеб|толчк[а-я]*\s+(?:в\s+ней|внутри|бедер))/, tags: 'hetero, sex, vaginal, penis, pussy, penetration', soft: 'они близки' },
 ];
@@ -10924,14 +10945,28 @@ function nnbIntimatePose(groupNorm, pageNorm) {
     const cowgirl = /(оседлал|опуска(?:ется|лась|ясь)\s+на\s+него|сверху|на\s+нем\b|насадилась)/.test(g);
     const sitting = /(сидела\s+на\s+(?:краю|камне|бревне|коленях)|на\s+коленях\s+у\s+него|посадил[а-я]*\s+(?:ее\s+)?на)/.test(g);
     const spoon = /(на\s+боку|лежа\s+сзади)/.test(g);
+    // энциклопедия поз, 16.12
+    const reverseCg = cowgirl && /(спиной\s+к\s+нему|к\s+нему\s+спиной|(?:повора[чк]|поверн|развора[чк]|разверн)[а-я]*\s+(?:к\s+нему\s+)?спиной)/.test(g);
+    const prone = /(лицом\s+(?:вниз|в\s+подушк|в\s+матрас|в\s+простын)|на\s+живот)/.test(g);
+    const suspended = /(на\s+весу|держал[а-я]*\s+ее\s+на\s+руках|подхватил[а-я]*\s+(?:ее\s+)?под\s+бедра)/.test(g);
+    const lapFace = /((?:сел|сад)[а-я]*\s+(?:к\s+нему\s+)?на\s+(?:его\s+)?колени|на\s+коленях\s+у\s+него|у\s+него\s+на\s+коленях)/.test(g);
+    const matingPress = /(колени\s+(?:к|почти\s+к)\s+(?:ее\s+)?груди|прижал[а-я]*\s+ее\s+колени)/.test(g);
+    // ведёт она (держит его, сама задаёт ритм, ошейник на нём) — femdom к позе «она сверху»
+    const sheLeads = /(держ[а-я]*\s+его\s+(?:тонкие\s+)?запяст|прижал[а]\s+его\s+(?:руки|запяст|к\s)|сама\s+задава|приказал[а]|(?<![а-я])ошейник[а-я]*\s+на\s+его|на\s+его\s+шее\s+[^.!?]{0,20}ошейник)/.test(p);
     const missionary = /(опустил[а-я]*\s+(?:ее\s+)?на|лег\s+на\s+нее|навис|под\s+ним|на\s+спин)/.test(p);
-    if (spoon) { out.push('spooning, sex from behind, lying on side'); soft = 'они лежат на боку, он прижимается к ней сзади'; }
+    if (suspended) { out.push('suspended congress, carrying, legs wrapped around waist'); soft = 'он держит её на весу, она обвила его ногами'; }
+    else if (reverseCg) { out.push('reverse cowgirl position, girl on top, straddling'); soft = 'она сидит на нём верхом спиной к нему'; }
+    else if (prone && (behind || /сверху|на\s+нее/.test(g))) { out.push('prone bone, lying on stomach, sex from behind'); soft = 'она лежит на животе, он сверху сзади'; }
+    else if (matingPress) { out.push('mating press, missionary, legs up'); soft = 'она на спине, колени прижаты к груди, он над ней'; }
+    else if (lapFace && !behind) { out.push('upright straddle, sitting on lap, straddling'); soft = 'она сидит у него на коленях лицом к нему'; }
+    else if (spoon) { out.push('spooning, sex from behind, lying on side'); soft = 'они лежат на боку, он прижимается к ней сзади'; }
     else if (behind && standing) { out.push('standing sex, sex from behind'); soft = 'он стоит вплотную позади неё'; }
     else if (behind) { out.push('sex from behind, doggystyle'); soft = 'он позади неё'; }
     else if (cowgirl) { out.push('cowgirl position, girl on top, straddling'); soft = 'она сидит на нём верхом, лицом к нему'; }
     else if (sitting) { out.push('sitting, spread legs, sex from front'); soft = 'она сидит, он стоит вплотную перед ней'; }
     else if (standing) { out.push('standing sex'); soft = 'они стоят вплотную'; }
     else if (missionary) { out.push('missionary, lying, on back'); soft = 'она лежит, он над ней'; }
+    if (sheLeads && (cowgirl || reverseCg || lapFace)) out.push('femdom');
     if (/(сосне|сосны|дереву|дерева|стволу|ствол\b|кору)/.test(p) && (standing || behind)) out.push('against tree');
     else if (/(стене|стены)/.test(p) && (standing || behind)) out.push('against wall');
     if (/(закинул[а-я]*\s+(?:ее\s+)?ног[а-я]*\s+(?:себе\s+)?на\s+плеч|ног[а-я]*\s+(?:у\s+него\s+)?на\s+(?:его\s+)?плеч)/.test(p)) out.push('leg over shoulder');
@@ -10956,7 +10991,7 @@ function nnbIntimateTagsFor(groupNorm, pageNorm) {
     const poseTags = main && main.id === 'sex' ? pose.tags : pose.tags.filter(t => !/(sex from behind|doggystyle|cowgirl|girl on top|missionary|standing sex|spooning|sex from front|clothed sex)/.test(t));
     // оральный / рукой: «не снимая туники» — тот, кто ласкает, одет (иначе NovelAI рисует обоих голыми)
     if (main && main.id !== 'sex') pose.tags.forEach(t => { const m = t.match(/^clothed sex, (\w+) lifted$/); if (m) poseTags.push(`clothed, ${m[1]}`); });
-    const tags = [main ? main.tags : '', ...poseTags].filter(Boolean).join(', ');
+    const tags = [...new Set([main ? main.tags : '', ...poseTags].filter(Boolean).join(', ').split(/\s*,\s*/).filter(Boolean))].join(', ');
     const soft = main ? ((main.id === 'sex' && pose.soft) ? pose.soft : main.soft) : '';
     return { act: main ? main.id : '', tags, soft };
 }
