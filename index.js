@@ -153,6 +153,7 @@
                     CHARACTER_MESSAGE_RENDERED: 'CHARACTER_MESSAGE_RENDERED',
                     USER_MESSAGE_RENDERED: 'USER_MESSAGE_RENDERED',
                     CHAT_COMPLETION_PROMPT_READY: 'CHAT_COMPLETION_PROMPT_READY',
+                    CHAT_COMPLETION_SETTINGS_READY: 'CHAT_COMPLETION_SETTINGS_READY',
                 },
                 eventSource,
                 saveSettingsDebounced: () => saveJson('tavo_nnb_ext_settings_v1', extSettings),
@@ -1489,6 +1490,7 @@ const defaults = {
     chatMaxVisibleMsgs: 16,
     chatMaxLiveImages: 4,
     tokenSaverMode: true,
+    bgReasoning: 'low', // размышления модели для фоновых задач Блокнота: 'low' | 'minimal' | 'medium' | 'preset' (как в пресете)
     actionPromptsOnClickOnly: true,
     thinkPrompt: DEFAULT_THINK,
     injectPrompt: DEFAULT_INJECT,
@@ -2792,6 +2794,10 @@ function nnbDirectorSourceLabel(src = settings().directorSource) {
     return p ? `профиль «${p.name}»` : 'профиль (удалён)';
 }
 async function nnbDirectorGenerate(prompt, maxTokens = 8192) {
+    nnbKeepReasoning = true;
+    try { return await nnbDirectorGenerateInner(prompt, maxTokens); } finally { nnbKeepReasoning = false; }
+}
+async function nnbDirectorGenerateInner(prompt, maxTokens) {
     const src = String(settings().directorSource || 'main');
     if (src === 'notebook') return quietGenerate(prompt, maxTokens);
     if (src === 'main') {
@@ -3572,6 +3578,7 @@ async function generateViaStandaloneTextSource(taskPrompt, maxTokens = 4096, src
 
 let ownPromptIsSelfContained = false;
 let ownPromptNoHistory = false;
+let nnbKeepReasoning = false; // режиссёр: размышления как в пресете (ему думать полезно)
 let nnbForceMainChat = false; // режиссёр на «основном подключении»: мимо отдельной быстрой модели блокнота
 // Таверна сама урезает запрос под «Размер контекста» подключения. Если контекст меньше, чем задание Блокнота плюс длина ответа,
 // она молча отправляет пустой запрос (messages: []), и провайдер отвечает «Bad Request». Говорим понятную причину сразу
@@ -3679,6 +3686,21 @@ function stripBloatHtmlForPrompt(text) {
         .trim();
 }
 
+// Фоновые задачи Блокнота (промпты картинок, размышление, летопись…) не требуют долгих раздумий модели,
+// а «мысли» оплачиваются как ответ. Перед отправкой своего запроса ставим уровень размышлений из настроек.
+function nnbLowerOwnReasoning(data) {
+    if (!ownRequest || nnbKeepReasoning || !data || typeof data !== 'object') return;
+    const lvl = String(settings().bgReasoning ?? 'low');
+    if (!lvl || lvl === 'preset') return;
+    data.reasoning_effort = lvl; // Google AI Studio, OpenRouter, Claude и т. п. читают это поле сами
+    // «Пользовательское» подключение (OpenAI-совместимый прокси): Таверна передаёт reasoning_effort только моделям OpenAI,
+    // поэтому дописываем его в «Include Body Parameters» этого запроса (настройки подключения не меняются)
+    if (data.chat_completion_source === 'custom') {
+        const inc = String(data.custom_include_body || '').trim();
+        if (!inc) data.custom_include_body = `reasoning_effort: ${lvl}`;
+        else if (!/reasoning_effort|thinking/i.test(inc) && !/^[{\[-]/.test(inc)) data.custom_include_body = `${inc}\nreasoning_effort: ${lvl}`;
+    }
+}
 function fixOwnPromptRole(data) {
     if (!data || data.dryRun || !Array.isArray(data.chat)) return;
     // 🧹 Экономия токенов без потери смысла: для старых постов ролевой (старше последних 5 реплик)
@@ -23535,6 +23557,12 @@ async function openChatTurboSettingsPopup() {
     tokenSaverRow.append(tsLabel);
     tokenSaverRow.append('<div class="nnb-npc-status" style="margin-top:4px; font-size:0.82em; line-height:1.4;">Сохраняет 100% постов чата, всех связей, арок, тайн и снов у конца чата: 1) закрепляет неизменяемое «📜 Саммари прошлых глав» в начале чата для <b>Prompt Cache</b>; 2) передаёт полное многоабзацное досье для {{char}}, ❤️ фаворитов и всех НПС, упомянутых в последних 10 постах, текущей локации, задумках, арках или тайнах (а огромные биографии совсем далёких фоновых НПС бережно сокращает до ~420 символов внешности и характера, мгновенно разворачивая их обратно при первом же упоминании имени).</div>');
     tokenSaverRow.append(actClickLabel);
+    const reasRow = $('<label style="display:block; margin-top:8px; font-size:0.9em;">🧠 Размышления модели в фоновых задачах Блокнота (промпты картинок, размышление, летопись): <select class="text_pole" style="width:auto; display:inline-block;"></select></label>');
+    const reasSel = reasRow.find('select');
+    [['low', 'Низкие (экономно, рекомендуется)'], ['minimal', 'Минимальные (самое дешёвое)'], ['medium', 'Средние'], ['preset', 'Не менять (как без Блокнота)']].forEach(([v, t]) => reasSel.append($('<option></option>').val(v).text(t)));
+    reasSel.val(String(s.bgReasoning || 'low'));
+    tokenSaverRow.append(reasRow);
+    tokenSaverRow.append('<div class="nnb-npc-status" style="margin-top:2px; font-size:0.82em; line-height:1.4;">«Мысли» модели оплачиваются как ответ и бывают в 2–5 раз длиннее него. Ролевую и режиссёра это не касается.</div>');
     box.append(tokenSaverRow);
 
     const cbRow = $('<label class="checkbox_label" style="font-weight:700;"><input type="checkbox"> Включить ⚡ Турбо-режим чата (авто-сворачивание старых DOM-постов на экране и выгрузка старых картинок из ОЗУ)</label>');
@@ -23578,6 +23606,7 @@ async function openChatTurboSettingsPopup() {
 
     const saveApply = () => {
         s.tokenSaverMode = tsCb.prop('checked');
+        s.bgReasoning = String(reasSel.val() || 'low');
         s.actionPromptsOnClickOnly = actClickCb.prop('checked');
         s.chatTurboMode = cb.prop('checked');
         s.chatMaxVisibleMsgs = Number(msgSel.val());
@@ -25196,6 +25225,7 @@ jQuery(async () => {
     if (ev.MESSAGE_SENT) c.eventSource.on(ev.MESSAGE_SENT, () => { recordLiveUsageMessage(true); onMessageSentHint(); });
     // Промпт сцены (тренд, переход по карте, перемотка) сохраняется при остановке и реролле до следующего хода игрока
     if (ev.CHAT_COMPLETION_PROMPT_READY) c.eventSource.on(ev.CHAT_COMPLETION_PROMPT_READY, fixOwnPromptRole);
+    if (ev.CHAT_COMPLETION_SETTINGS_READY) c.eventSource.on(ev.CHAT_COMPLETION_SETTINGS_READY, nnbLowerOwnReasoning);
 
     updateInjection();
     renderPanel();
