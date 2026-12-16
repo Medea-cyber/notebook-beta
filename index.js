@@ -1191,10 +1191,6 @@ const GENRE_HINTS = {
     return out.join('\n\n');
   }
 
-  function fullInjection(st) {
-    return [buildTimeInjection(st), buildHolidayInjection(st)].filter(Boolean).join('\n\n');
-  }
-
   // Строки для плановой проверки: подстраховка, если модель забыла поставить метку
   function holidayCheckSection(st) {
     ensureHolidayState(st);
@@ -1428,7 +1424,6 @@ const defaults = {
     role: 0,
     maxActive: 12,
     maxIntrigues: 5,
-    maxNpcs: 20,
     maxArcs: 6,
     minStimuli: 2,
     events: true,
@@ -1443,7 +1438,6 @@ const defaults = {
     flowKey: '', // Google Flow (программа GoogleFlowProxy на этом устройстве): ключ из proxy_key.txt
     flowModel: 'nano-banana-2.1', // ключ прокси для картинок по адресу профиля (Nano Banana на relay рисует только через адрес картинок)
     imgApiModel: 'gpt-image-2-c',
-    imgApiSize: '1536x1024',
     naiApiKey: '',
     naiModel: 'nai-diffusion-5-full-medium',
     naiSampler: 'k_euler_ancestral',
@@ -1458,7 +1452,6 @@ const defaults = {
     imgWriterPresets: [],
     savedUniverseNpcs: [],
     pendingChatMigration: null,
-    albumOnlyChosen: true,
     naiNegative: 'nsfw, lowres, artistic error, film grain, scan artifacts, worst quality, bad quality, jpeg artifacts, very displeasing, chromatic aberration, multiple views, logo, too many watermarks, negative space, blank page, bad anatomy, bad hands, text, watermark, signature',
     textSource: '',
     showrunnerPrompt: '', // промпт режиссёра-шоураннера (пусто — встроенный); колода — в user/files, оценки — в deckState
@@ -4790,14 +4783,13 @@ async function nnbSlimScenes(st, chat, chatId) {
     const safeId = String(chatId || 'chat').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60) || 'chat';
     const name = `nnb_scenes_backup_${safeId}.json`;
     let backup = [];
-    try { const r = await fetch(`/user/files/${name}?t=${Date.now()}`, { cache: 'no-store' }); if (r.ok) backup = await r.json(); else if (r.status !== 404) throw new Error(`резервная копия не прочиталась (${r.status})`); } catch (e) { if (!/резервная/.test(e?.message)) backup = []; else throw e; }
+    const prev = await fetch(`/user/files/${name}?t=${Date.now()}`, { cache: 'no-store' });
+    if (prev.ok) backup = await prev.json().catch(() => { throw new Error('резервная копия альбома повреждена, ужатие отменено'); });
+    else if (prev.status !== 404) throw new Error(`резервная копия альбома не прочиталась (${prev.status}), ужатие отменено`);
     if (!Array.isArray(backup)) backup = [];
     const have = new Set(backup.map(x => x?.url));
     for (const i of idx) if (!have.has(st.scenes[i].url)) backup.push(structuredClone(st.scenes[i]));
-    const bytes = new TextEncoder().encode(JSON.stringify(backup));
-    let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const up = await fetch('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name, data: btoa(bin) }) });
-    if (!up.ok) throw new Error(`резервная копия альбома не сохранилась (${up.status}), ужатие отменено`);
+    await nnbUploadUserFileText(name, JSON.stringify(backup)); // не сохранилась — бросит ошибку, ужатия не будет
     for (const i of idx) {
         const sc = st.scenes[i];
         const slim = { slim: true };
@@ -7991,18 +7983,7 @@ function inferSpeakerFromPostContext(postText, quoteText, cast = [], st = null, 
     const qShort = norm(quoteText).slice(0, 28).trim();
     if (!qShort) return '';
 
-    const activeCast = Array.isArray(cast)
-        ? cast.map(c => (typeof c === 'string' ? c : (c?.name || ''))).filter(c => c && c !== '__none__')
-        : [];
-    const candidates = [];
-    if (names.user) candidates.push(names.user);
-    for (const cn of nnbCharCandidates(names.char, st)) if (!candidates.includes(cn)) candidates.push(cn);
-    for (const npc of (st?.npcs || [])) {
-        if (npc?.name && !candidates.includes(npc.name)) candidates.push(npc.name);
-    }
-    for (const cName of activeCast) {
-        for (const cn of nnbCharCandidates(cName, st)) if (cn && !candidates.includes(cn)) candidates.push(cn);
-    }
+    const { activeCast, candidates } = nnbSpeakerCandidates(cast, st, names);
 
     const validCandidates = candidates.filter(cName => {
         if (!isNameMentionedInText(cName, cleanPost) && !isNameMentionedInText(cName, cleanFull)) return false;
@@ -8862,9 +8843,8 @@ function alignQuotesToPanelsSemantics(quotes, panelPrompts) {
     }));
 }
 
-function reconcileQuoteSpeakersWithPanels(quotes, panelPrompts, cast = [], fullPostText = '', st = null) {
-    if (!Array.isArray(quotes) || !quotes.length) return quotes;
-    const names = storyNames() || {};
+// Кто может говорить в реплике: героиня, персонаж(и) чата, НПС из блокнота и все, кто в кадре (с вариантами имён)
+function nnbSpeakerCandidates(cast, st, names = storyNames() || {}) {
     const activeCast = Array.isArray(cast)
         ? cast.map(c => (typeof c === 'string' ? c : (c?.name || ''))).filter(c => c && c !== '__none__')
         : [];
@@ -8877,6 +8857,13 @@ function reconcileQuoteSpeakersWithPanels(quotes, panelPrompts, cast = [], fullP
     for (const cName of activeCast) {
         for (const cn of nnbCharCandidates(cName, st)) if (cn && !candidates.includes(cn)) candidates.push(cn);
     }
+    return { activeCast, candidates };
+}
+
+function reconcileQuoteSpeakersWithPanels(quotes, panelPrompts, cast = [], fullPostText = '', st = null) {
+    if (!Array.isArray(quotes) || !quotes.length) return quotes;
+    const names = storyNames() || {};
+    const { activeCast, candidates } = nnbSpeakerCandidates(cast, st, names);
     const povThinker = findDominantPovThinkerInPost(fullPostText, candidates);
 
     return quotes.map((q, idx) => {
@@ -14631,9 +14618,6 @@ function renderAlbum(st) {
     root.append(det);
 }
 
-async function showAlbum() {
-    openBook('album');
-}
 
 async function redrawSceneBySamePrompt(mesId, customMeta = null) {
     if (!Number.isInteger(mesId)) mesId = undefined;
@@ -19731,11 +19715,15 @@ async function nnbDeckLoad() {
     await nnbDeckSave(NNB_DECK_TEMPLATE); // колоды ещё нет — создаём пример с пояснением формата
     return NNB_DECK_TEMPLATE;
 }
-async function nnbDeckSave(md) {
-    const bytes = new TextEncoder().encode(String(md || ''));
+// Текстовый файл в личные файлы Таверны (user/files/<name>); бросает ошибку, если сервер не принял
+async function nnbUploadUserFileText(name, text) {
+    const bytes = new TextEncoder().encode(String(text ?? ''));
     let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const r = await fetch('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name: NNB_DECK_FILE, data: btoa(bin) }) });
-    if (!r.ok) throw new Error(`не удалось сохранить колоду (${r.status})`);
+    const r = await fetch('/api/files/upload', { method: 'POST', headers: ctx().getRequestHeaders(), body: JSON.stringify({ name, data: btoa(bin) }) });
+    if (!r.ok) throw new Error(`файл ${name} не сохранился (${r.status})`);
+}
+async function nnbDeckSave(md) {
+    await nnbUploadUserFileText(NNB_DECK_FILE, md);
 }
 // новая карта — строкой в конец своего раздела (раздела нет — создаём перед «Приёмами»/«Уже сыграно»)
 function nnbDeckAppendCard(md, section, text) {
