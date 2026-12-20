@@ -6477,7 +6477,9 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
             const centers = centersForCount(rawCharCaps.length);
             const builtCharCaptions = rawCharCaps.length >= 2
                 ? rawCharCaps.map((cc, idx) => {
-                    const cleanCc = sanitizeNovelAiPositiveAndNegative(cc, '').pos;
+                    // в кадре двое и больше: «solo», «male focus» из тегов карточки героя тут лишние (NovelAI оставляет одного)
+                    const cleanCc = sanitizeNovelAiPositiveAndNegative(cc, '').pos.split(/\s*,\s*/)
+                        .filter(t => !/^(?:\d+(?:\.\d+)?::)?\s*(?:solo|solo focus|male focus|female focus)\s*(?:::)?$/i.test(t.trim())).join(', ');
                     return {
                         char_caption: isStrictMonochrome ? enforceMonochromeMangaPrompt(cleanCc, false) : cleanCc,
                         centers: [centers[idx] || { x: 0.5, y: 0.5 }],
@@ -9570,6 +9572,7 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
     const npcCardsList = [
         mcAppLine,
         ...npcsForPrompt.map(n => `— ${n.name}: ${n.appearanceEn ? `[Tags: ${n.appearanceEn}] ` : ''}${n.card || 'a character of the story'}`),
+        ...nnbAltLooks(st).map(a => `— ${a.alias}: the SAME person as ${a.of}, but in another look (disguise / other form). Whenever the post shows ${a.of} as «${a.alias}» or in this look, write «${a.alias}» into CAST and use ONLY these tags for that person, never ${a.of}'s own hair, face or clothes: [Tags: ${a.en}]. In the natural look write «${a.of}» with ${a.of}'s own tags.`),
         ...drawnLooksLines,
     ].filter(Boolean).join('\n');
     const npcBlock = npcCardsList ? `Reference: looks and roles of the characters in this scene${canonHeaderHint}:\n${npcCardsList}` : '';
@@ -9655,7 +9658,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
         forcedCastLine,
         whisperLine,
         'Answer strictly by the template, no explanations:',
-        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room. New people and CREATURES who act in the post (a waiter, a monster, a wolf, a demon) ARE in CAST under the name the post uses, and their key moment gets its own frame: a monster attack or a creature appearing is never skipped. For creatures, use the established reference or LOOKS passport in every visible frame, including their distinctive body and features; never use just «monster»`,
+        `CAST: who exactly is visible in the scene, comma-separated (${isPov ? [...names.chars, ...nnbAltLooks(st).map(x => x.alias), ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ') : [names.user, ...names.chars, ...nnbAltLooks(st).map(x => x.alias), ...allNpcsSorted.slice(0, 35).map(n => n.name)].join(', ')}; or none if nobody is in the frame). Those only MENTIONED in lines, thoughts or memories («Дойл вчера сжевал…») are NOT written into CAST and NOT drawn — they are not in the room. New people and CREATURES who act in the post (a waiter, a monster, a wolf, a demon) ARE in CAST under the name the post uses, and their key moment gets its own frame: a monster attack or a creature appearing is never skipped. For creatures, use the established reference or LOOKS passport in every visible frame, including their distinctive body and features; never use just «monster»`,
         ...(comicOpts && comicOpts.enabled && comicOpts.stripMode
             ? [
                 'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
@@ -10481,6 +10484,19 @@ function nnbFeatWords(text) {
 }
 // Карточка героини-персоны для стражей: внешность берём из гардероба (там она уже на английском),
 // иначе пол угадывался по описанию персоны и героиню записывало в парни
+// «Другой облик» героя (переодевание, маскировка, превращение): поле altLooks карточки, по строке «Имя = теги».
+// Пример: Юль в образе девушки → «Юри = 1girl, long straight black hair, light makeup, choker…»
+function nnbAltLooks(st) {
+    const out = [];
+    for (const h of [st?.mainCharCard, ...(st?.npcs || [])].filter(Boolean)) {
+        for (const line of String(h.altLooks || '').split(/\r?\n/)) {
+            const m = line.match(/^\s*([^=,]{1,40}?)\s*=\s*(.+)$/);
+            if (!m || !/[a-z]{3,}/i.test(m[2]) || /[а-яё]/i.test(m[2])) continue;
+            out.push({ alias: m[1].trim(), of: h.name, en: m[2].trim() });
+        }
+    }
+    return out;
+}
 function nnbPersonaCard(st, userName, c) {
     const pd = c?.powerUserSettings?.persona_description || c?.extensionSettings?.persona?.description || '';
     const appEn = String(st?.wardrobe?.customAppearanceEn || st?.wardrobe?.appearance || '').trim();
@@ -10687,6 +10703,16 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit, canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
             full: nnbIsHeroineName(n.name) && !!outfitKey, // наряд из гардероба героини — целиком
             removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
+    }
+    // Другой облик героя (Юри = переодетый Юль): в кадре свой человек со своими тегами, а не внешность самого героя
+    for (const a of nnbAltLooks(st)) {
+        const al = a.alias.toLowerCase().replace(/ё/g, 'е');
+        if (seen.has(al) || !castLow.some(cn => cn === al || (cn.length >= 3 && al.length >= 3 && (cn.includes(al) || al.includes(cn))))) continue;
+        seen.add(al);
+        const ident = nnbIdentityTokens(a.en);
+        let gender = '';
+        try { gender = guessCardGender({ name: a.alias, appearanceEn: a.en }, null); } catch (e) { /* ignore */ }
+        out.push({ name: a.alias, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit: nnbOutfitTokens(a.en).join(', '), canon: '', postCats: postCatsMap ? (postCatsMap[al] || null) : null, full: false, removed: null, altOf: a.of });
     }
     // Люди из CAST без карточки героя (новый НПС, официант). Кого уже рисовали — с запомненной внешностью, остальные — «чужие»
     const normNm = x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е');
@@ -12123,7 +12149,7 @@ function enforceNpcCanonAppearance(rawPromptStr, st) {
 const NNB_CANON_SERIES_RE = /^(?:jujutsu kaisen|chainsaw man|naruto|bleach|one piece|genshin impact|honkai(?::| )star rail|demon slayer|kimetsu no yaiba|attack on titan|shingeki no kyojin|jojo(?:'s bizarre adventure)?|jojo no kimyou na bouken(?: [a-z ]+)?|vento aureo|ougon no kaze|stardust crusaders|diamond wa kudakenai|stone ocean|steel ball run|jojolion|phantom blood|battle tendency|boku no hero academia|my hero academia|bungou stray dogs|tokyo revengers|blue lock|haikyuu!?|devil may cry|resident evil|final fantasy(?: [ivx0-9]+)?|persona(?: [0-9]+)?|baldur'?s gate(?: [0-9]+)?|arcane|hazbin hotel|helluva boss|overwatch|league of legends|valorant|arknights|wuthering waves|zenless zone zero|blue archive|touhou|evangelion|berserk|vagabond|vinland saga|hunter x hunter|fullmetal alchemist|death note|code geass|spy x family|dandadan|kagurabachi|sakamoto days|solo leveling|omniscient reader(?:'s viewpoint)?|heaven official'?s blessing|mo dao zu shi|undertale|deltarune|elden ring|dark souls|the witcher|cyberpunk(?: 2077)?|metal gear(?: solid)?|silent hill|yakuza|dragon ball(?: z| super)?|sailor moon|inuyasha|gintama|mob psycho 100|one punch man|sousou no frieren|frieren|dungeon meshi|kusuriya no hitorigoto|oshi no ko|bocchi the rock!?|steins;gate|re:zero|mushoku tensei|overlord|konosuba|sword art online|tokyo ghoul|kuroshitsuji|black butler|vanitas no carte|pandora hearts|d\.gray-man|soul eater|fire force|fairy tail|black clover|dr\. stone|kuroko no basuke|yuri!!!? on ice|banana fish|link click|alien stage|love and deepspace|twisted wonderland|ensemble stars!?|project sekai|vocaloid|hololive|nijisanji|fate\/[a-z0-9 ]+)$/i;
 const NNB_NON_CANON_NAME_RE = /^(?:1boy|1girl|2boys|2girls|solo|male|female|adult|man|woman|boy|girl|medium shot|cowboy shot|close-up|upper body|full body|portrait|indoors|outdoors|character not looking at viewer|dynamic angle|depth of field|looking at viewer)$/i;
 const NNB_APPEARANCE_WORD_RE = /\b(?:hair|eyes?|eyed|pupils|skin|tall|short|lean|muscular|slim|slender|petite|build|body|ears?|tail|horns?|wings?|man|woman|men|women|boy|girl|male|female|mature|young|old|adult|scars?|piercings?|tattoos?|glasses|beard|stubble|freckles|shoulders|chest|legs|bangs|ponytail|braids?|cut|suit|shirt|dress|jacket|coat|uniform|smile|lips|face|expression|looking|shot|focus|portrait|lighting|background|style|art|quality|masterpiece|original|oc|jawline|jaw|cheekbones?|cheeks?|nose|chin|neck|brows?|eyebrows|lashes|eyelashes|teeth|fangs?|nails|makeup|features|complexion|physique|figure|height|sharp|high|soft|thick|thin|long|wide|narrow|small|large|big|dark|light|pale|bright|deep|strong|broad|full|round|angular|defined|prominent|messy|wavy|curly|straight|black|white|red|blue|green|brown|blonde?|silver|grey|gray|pink|purple|golden)\b/i;
-const NNB_NON_SERIES_PAREN_RE = /^(?:original|cosplay|outfit|style|young|adult|old|male|female|top|bottom|left|right|character|oc)$/i;
+const NNB_NON_SERIES_PAREN_RE = /^(?:original|cosplay|outfit|style|young|adult|old|male|female|top|bottom|left|right|character|oc|concept|medium|object|meme|artist|body|hair|clothes|pose|expression|emotion)$/i;
 
 // Канон-тег из карточки: «toji (jujutsu kaisen)» или «fushiguro touji, jujutsu kaisen»; ведущие 1boy/male и т.п. пропускаем
 function parseCanonFromAppearance(appEn) {
@@ -12194,6 +12220,11 @@ function guessCardGender(n, canon) {
     if (isGirlRu) return 'girl';
     if (/\b(1boy|male|man|boy)\b/.test(t) && !/\b(1girl|female|woman|girl)\b/.test(t)) return 'boy';
     if (/\b(1girl|female|woman|girl)\b/.test(t) && !/\b(1boy|male|man|boy)\b/.test(t)) return 'girl';
+    // английская карточка/персона: «her laptop», «she doesn't», «feminine build»
+    const heEn = (t.match(/\b(he|him|his|himself|masculine)\b/g) || []).length;
+    const sheEn = (t.match(/\b(she|her|hers|herself|feminine)\b/g) || []).length;
+    if (sheEn >= 2 && sheEn >= heEn * 2) return 'girl';
+    if (heEn >= 2 && heEn >= sheEn * 2) return 'boy';
     return '';
 }
 // Канон-теги героев, которые реально в сцене, — прямо из их карточек (не ждём, пока модель сама их напишет)
@@ -13367,6 +13398,20 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             }
             const afterFix = [desc, ...charCaptions, ...panelPrompts].join(' ### ');
             if (afterFix !== beforeFix) logImageDiag('Страж внешности: восстановлен канон-тег NPC / сцены', afterFix);
+            // Обычная картинка (не манхва): теги из карточек героев подставляем так же, как в кадрах манхвы.
+            // Раньше они шли модели только подсказкой, и она рисовала по русскому описанию (у Юля чёрные волосы вместо тёмно-пурпурных).
+            // Одежду не держим: в одиночной сцене она идёт по тексту поста.
+            if (!comicOpts?.enabled && !panelPrompts.length && settings().imageSource === 'novelai' && cast.length && cast[0] !== '__none__') {
+                try {
+                    const reg1 = nnbBuildPageCast(st, cast, desc);
+                    if (reg1.length) {
+                        const b1 = [desc, ...charCaptions].join(' ### ');
+                        const r1 = nnbEnforcePageCastOnFrame(desc, charCaptions, reg1, [], st, false);
+                        desc = r1.desc; charCaptions = r1.caps;
+                        if ([desc, ...charCaptions].join(' ### ') !== b1) logImageDiag('🧬 Обычная картинка: внешность героев сверена с их карточками', reg1.map(h => h.name).join(', '));
+                    }
+                } catch (e) { console.warn('[npc_notebook] single-scene identity lock', e); }
+            }
         }
 
         // 2) образцы: аватар персоны (только если НЕ вид от первого лица!) и аватары тех, кто реально в кадре
@@ -21645,6 +21690,18 @@ async function openNpcCardPopup(n) {
         setTimeout(() => autoFitArea(appEnInp[0]), 20);
         appEnWrap.append(appEnInp);
         simsBox.append(appEnWrap);
+        // 🎭 Другой облик: переодевание / маскировка / превращение под другим именем
+        const altWrap = $('<div style="margin-bottom:8px;"></div>');
+        altWrap.append('<div style="font-size:0.82em; opacity:0.9; margin-bottom:4px;">🎭 <b>Другой облик</b> (маскировка, переодевание, превращение под другим именем): по строке на облик, <code>Имя = теги на английском</code>. Когда в посте герой в этом облике, картинка рисуется этими тегами, а не его обычной внешностью.</div>');
+        const altInp = $('<textarea class="text_pole" rows="2" style="width:100%; margin:0; resize:vertical; line-height:1.38; white-space:pre-wrap;" placeholder="Напр.: Юри = 1girl, long straight black hair, light makeup, purple eyes, black choker, high collar, long sleeves"></textarea>').val(String(n.altLooks || ''));
+        altInp.on('input', function () { autoFitArea(this); });
+        altInp.on('change', async function () {
+            n.altLooks = String($(this).val() || '').trim();
+            await commit();
+        });
+        setTimeout(() => autoFitArea(altInp[0]), 20);
+        altWrap.append(altInp);
+        simsBox.append(altWrap);
         const simsGrid = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px;"></div>');
         const addSimsInput = (label, key, ph) => {
             const c = $(`<div style="display:flex; flex-direction:column;"><div style="font-size:0.82em; font-weight:600; opacity:0.9; margin-bottom:3px;">${label}</div></div>`);
