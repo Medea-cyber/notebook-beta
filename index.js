@@ -9678,7 +9678,7 @@ ${wantLines ? `After the main lines be sure to write out 2–3 short VERBATIM li
                 'LOOKS: Name = fixed English Danbooru tags ; Name2 = fixed English Danbooru tags (for every CAST person or creature without appearance tags in the reference and without looks already drawn earlier; omit entries for those with either). Give each 8–16 fixed tags covering body type/height, face, hair/fur, skin/colour, clothing and distinctive features as applicable — only looks that stay the same in every frame: no count tags, pose, action, held objects or facial expression. Use the same passport throughout the chapter. Repeat these exact tags in every PANEL where that character is visible, with their Latin name as the first character tag after any panel type marker and count tags; include it in their CHAR slot too. Do not add 1girl/1boy for creatures.',
                 ...nnbPanelFormatLines(comicOpts, [
                 'PANEL1: full English prompt of frame 1 (the QUOTE1 moment, medium/cowboy shot, 1–2 characters + looks + clothes + surroundings; if two or more — add at the end: || CHAR1: character count tag for a human, their name, then their tags (no 1girl/1boy for creatures) || CHAR2: the same for the 2nd (|| CHAR3: for a 3rd))',
-                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only, see the 18+ RULE below; never replace the act with hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; if the text says someone stays dressed (\"не снимая туники\"), write that clothing (tunic lifted, clothed sex) — otherwise nude; for oral sex write fellatio/cunnilingus, the mouth may be in frame but not the eyes; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
+                'PANEL2: START STRICTLY WITH ONE OF 5 TYPES: [OBJECT] (a pure object/food/document/animal: no humans, still life, object focus, close-up — NO hands, NO people), [HANDS] (a simple gesture of one/two hands with an object: solo, hand focus, 1girl/1boy only for a human + WHOSE hands: the name of the owner from CAST right after 1girl/1boy, e.g. \"1girl, Yuri, solo, hand focus\" — NO \"no humans\" and NO intertwined fingers), [DETAIL] (neck/collarbone/bruise/jewellery: solo, close-up, upper body, jawline, chin, collarbone, 1girl/1boy only for a human — NEVER head out of frame!), [REACTION] (a clean medium shot of the reaction/emotion of 1–2 characters, including creatures), or [EXPLICIT] (18+ only, see the 18+ RULE below; never replace the act with hands or a gesture: a close-up of the act with the genitals in frame — nsfw, explicit, the pair\'s count tags (1boy, 1girl, hetero), close-up, lower body, head out of frame, the act tags (sex, vaginal, penis, pussy, penetration…), then skin tone, tattoos, tails of both; if the text says someone stays dressed (\"не снимая туники\"), write that clothing (tunic lifted, clothed sex) — otherwise nude; for oral sex write fellatio/cunnilingus, the mouth may be in frame but not the eyes; NO faces, NO || CHAR slots). For other 18+ moments (kisses, embraces, faces) use [REACTION] — a close shot of both characters with || CHAR slots. ALWAYS add the background/location and lighting at the end (e.g.: indoors, bathhouse steam, warm lighting) so the background doesn\'t vanish! NO sfx/sounds/text in the picture!',
                 'PANEL3: full English prompt of frame 3 (a SOLO close-up of one character\'s face/emotion: solo, close-up, portrait, upper body (add 1girl or 1boy only for a human; use creature tags for a creature) — or a detail close-up / intimate close shot if PANEL2 was dialogue; NO wide shot and NO crowd!)',
                 '18+ RULE: if this passage describes the sex act itself, exactly ONE frame of the page — whichever frame matches that moment (PANEL1, PANEL2, PANEL3 or PANEL4) — must start with [EXPLICIT] and follow the [EXPLICIT] description above (genitals in frame, head out of frame, no || CHAR slots); never put it into a thin wide strip or a tall narrow panel — choose a frame with a normal or big cell; the other frames show faces, undressing or embraces as usual.',
                 'BACKGROUND RULE: every PANEL ends with the place in plain words, the SAME kind of place as PANEL1 (swamp, pine forest, tent interior, hot spring in rocks…) plus time of day and light — even a close-up names the place (\"riverbank, pink dawn\" alone is drawn as a sea beach, write \"swamp riverbank, pink dawn\").',
@@ -11543,6 +11543,17 @@ function nnbMatchHero(pageCast, text, gender, speakerHint = '', strangers = []) 
         const bySp = pool.find(h => { const hn = String(h.name).toLowerCase().replace(/ё/g, 'е'); return hn === sp || (sp.length >= 3 && (hn.includes(sp) || sp.includes(hn))); });
         if (bySp) return bySp;
     }
+    // У человека в кадре свой цвет волос («long soft pink hair»), а у героя другой: это не он. Иначе Хане с розовыми
+    // волосами по общему «pale skin» доставались приметы Сиан, и розовые волосы стирались
+    const txtHair = (String(text || '').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'gi')) || []).map(x => x.toLowerCase());
+    if (txtHair.length) {
+        const noClash = pool.filter(h => {
+            const hh = ((h.ident || []).join(', ').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i')) || [])[0];
+            return !hh || txtHair.includes(hh.toLowerCase());
+        });
+        if (noClash.length < pool.length) { pool.length = 0; pool.push(...noClash); }
+        if (!pool.length) return null;
+    }
     const strict = pool.filter(h => h.gender === gender);
     // Пол кого-то из героев неизвестен — «единственная девушка» может оказаться не той: тогда только по приметам
     const unknownGender = pool.some(h => !h.gender);
@@ -11610,10 +11621,19 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
     const strangers = pageCast.strangers || [];
     if (slots.length) {
         const used = new Set();
-        slots = slots.map(cap => {
-            const g = nnbSlotGender(cap);
-            const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), cap, g, '', strangers);
-            if (h) used.add(h);
+        // Сначала слоты, где герой узнаётся наверняка (назван по имени или совпали его приметы дословно), потом остальные:
+        // иначе первый слот мог по общему признаку забрать героя, чей настоящий слот идёт третьим
+        const certainty = cap => Math.max(0, ...pageCast.map(h => (nnbHeroNamedIn(h, cap) ? 100 : 0)
+            + (h.ident || []).filter(t => t && String(cap).toLowerCase().includes(String(t).toLowerCase())).length));
+        const order = slots.map((cap, i) => ({ i, c: certainty(cap) })).sort((a, b) => b.c - a.c).map(x => x.i);
+        const matched = new Array(slots.length).fill(null);
+        for (const i of order) {
+            const g = nnbSlotGender(slots[i]);
+            const h = nnbMatchHero(pageCast.filter(x => !used.has(x)), slots[i], g, '', strangers);
+            if (h) { used.add(h); matched[i] = h; }
+        }
+        slots = slots.map((cap, i) => {
+            const h = matched[i];
             let out = h && h.ident.length ? nnbApplyIdentityLock(cap, h) : cap;
             // слот без счёта («CHAR2: tall, adult woman, pale green skin…» у болотницы): NovelAI нужен 1girl/1boy
             if (h && (h.gender === 'girl' || h.gender === 'boy') && !/\b([1-6](?:girl|boy)s?|other|no humans)\b/i.test(out)) out = `1${h.gender}, ${out}`;
@@ -11681,6 +11701,12 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
         // Добавляем только то, что видно на руках: кожа, татуировки, ногти, рукава верхней одежды
         if (h && /\b(hand focus|hands focus|foot focus|feet focus|close-up of hands?|holding hands close-up)\b/i.test(d)) {
             const low = d.toLowerCase();
+            // Чьи руки — неясно (на странице двое того же пола, имени и говорящего нет): угадывать по «pale skin» нельзя.
+            // Так руки Юри со шрамом достались Хане, и в кадр дописались её розовые волосы. Лучше без примет, чем чужие
+            if (pageCast.filter(x => x.gender === people[0]).length > 1 && !nnbHeroNamedIn(h, d) && !panelSpeakers[0]) {
+                logImageDiag('🤚 Макрокадр рук: чьи руки, неясно (двое того же пола), приметы героя не дописываю', d.slice(0, 160));
+                return { desc: d, caps: slots };
+            }
             const skin = (h.ident || []).filter(t => /\b(skin|tattoos?|nails?|fingertips?|fingers|claws?|scars?|freckles|stains?|rings?|bracelets?|gloves?)\b/i.test(t) && !/\b(face|facial|eyes?|hair|ears?|tail|cheeks?|nose|lips|head|temple|forehead|scalp|nape|neck|throat|collarbone|chest|back)\b/i.test(t));
             const sleeves = lockClothes && h.outfit ? nnbOutfitTokens(h.outfit).filter(t => ['outer', 'top', 'dress'].includes(nnbClothCat(t))).slice(0, 2).map(t => `${t} sleeve`) : [];
             // цвет волос коротким тегом: если прядь попадёт в кадр, она будет его цвета, а не чужой (беловолосая вместо Ирмы)
@@ -13584,7 +13610,17 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
         let prompt = splitPositiveAndNegativePrompt(rawCombinedPrompt).positive;
         // 👁 POV в NovelAI глазами героини-женщины (иначе смотрит мужчина)
         if (isNai && nnbCamIsPov(camMode) && !comicOpts?.enabled && !reuseMeta) {
-            const pf = nnbPovGenderFix(prompt, getHeroineAppearanceEn(st), String(ctx().chat?.[Number.isInteger(mesId) ? mesId : ctx().chat.length - 1]?.mes || ''), camMode);
+            // внешность героини в гардеробе пустая (персона описана только текстом) — пол берём из описания персоны,
+            // иначе вид из глаз Ханы шёл без её руки («pov hands, female hands» не добавлялись)
+            let heroEnForPov = getHeroineAppearanceEn(st);
+            if (!/\b(1girl|1boy|female|male|woman|man|girl|boy)\b/i.test(String(heroEnForPov || ''))) {
+                try {
+                    const c0 = ctx();
+                    const pg = guessCardGender(nnbPersonaCard(st, c0.name1 || '', c0), null);
+                    if (pg) heroEnForPov = `1${pg}, ${heroEnForPov || ''}`;
+                } catch (e) { /* ignore */ }
+            }
+            const pf = nnbPovGenderFix(prompt, heroEnForPov, String(ctx().chat?.[Number.isInteger(mesId) ? mesId : ctx().chat.length - 1]?.mes || ''), camMode);
             if (pf.notes.length) {
                 prompt = pf.prompt;
                 extraNeg = [extraNeg, pf.neg].filter(Boolean).join(', ');
