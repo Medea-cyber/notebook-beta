@@ -8362,7 +8362,7 @@ function nnbSyncOutfitMemoryWithPost(st, postText, names) {
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') return res;
     const syncKey = String(postText).length + ':' + String(postText).slice(0, 60);
     if (st.heroOutfitsSyncedFor === syncKey) return res;
-    const today = st.time?.date || '';
+    const today = nnbOutfitDay(st);
     const colorWordRe = /\b(white|black|grey|gray|beige|brown|red|blue|light blue|navy|green|olive|yellow|pink|purple|cream|ivory|khaki|tan|charcoal|burgundy|terracotta)\b/i;
     const matWords = NNB_RU_CLOTH_ADJ.filter(a => a[2] === 'm').map(a => a[1]);
     let changed = false;
@@ -10717,7 +10717,7 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         }
         out.push({ name: n.name, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit, canon: canon?.name || '', postCats: postCatsMap ? (postCatsMap[nm] || new Set()) : null,
             full: nnbIsHeroineName(n.name) && !!outfitKey, // наряд из гардероба героини — целиком
-            removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; return v && (!st.time?.date || !v.date || v.date === st.time.date) && Array.isArray(v.removed) ? v.removed : null; })() });
+            removed: (() => { if (nnbIsHeroineName(n.name)) return null; const v = st.heroOutfits?.[nm]; const od = nnbOutfitDay(st); return v && (!od || !v.date || v.date === od) && Array.isArray(v.removed) ? v.removed : null; })() });
     }
     // Другой облик героя (Юри = переодетый Юль): в кадре свой человек со своими тегами, а не внешность самого героя
     for (const a of nnbAltLooks(st)) {
@@ -11771,7 +11771,7 @@ function nnbClothCat(tok) {
 }
 // Действие с одеждой («taking off shirt», «shirt pulled over head») — не одежда: в память и замок одежды не берём
 // (иначе Брамм на следующий день во всех кадрах «снимает рубаху»)
-const NNB_CLOTH_ACTION_RE = /\b(taking off|takes off|take off|putting on|puts on|pulling (?:off|down|up|on)|pulled (?:off|over|down|up)|over (?:his|her|the)? ?head|removing|undressing|dressing|lifting|unbuttoning|unlacing|unzipping|tugging|half-dressed|clothes on floor|discarded|dropping|throwing)\b/i;
+const NNB_CLOTH_ACTION_RE = /\b(taking off|takes off|take off|putting on|puts on|pulling (?:off|down|up|on)|pulled (?:off|over|down|up)|over (?:his|her|the)? ?head|removing|undressing|dressing|lifting|unbuttoning|unlacing|unzipping|tugging|half-dressed|clothes on floor|discarded|dropping|throwing|holding|clutching|gripping|carrying|in hand|on (?:the )?(?:floor|table|shelf|hanger|rack)|(?:coat|hat) (?:rack|hanger|stand|hook)|hanger|rack)\b/i;
 function nnbOutfitTokens(text) {
     return String(text || '').split(/\s*,\s*/).map(x => x.trim()).filter(x => x && nnbClothCat(x) && x.split(/\s+/).length <= 7 && !NNB_CLOTH_ACTION_RE.test(x));
 }
@@ -11787,6 +11787,25 @@ const NNB_CLOTHES_CHANGE_RU_RE = new RegExp(
 // одежда с чужого плеча («в её лавандовом платье», «в чужой рубашке»): запоминаем только на этот пост, потом герой снова в своём
 const NNB_BORROWED_CLOTHES_RU_RE = new RegExp('(?:^|[^а-яё])в\\s+(?:её|ее|чужом|чужой|чужих)\\s+(?:[а-яё]+\\s+){0,2}' + NNB_CLOTH_WORDS_RU, 'i');
 let nnbOutfitMesCtx = -1; // пост, который сейчас рисуем (для одежды «на один пост»)
+// День для памяти одежды: дата из шапки поста ([Date: 23/10/2024]), даже если ход времени в Блокноте выключен.
+// Раньше дата истории стояла на месте, и субботняя блузка Юри надевалась на Юля в среду
+function nnbOutfitDay(st) {
+    // ход времени включён — дата Блокнота главная (она и так берётся из шапок, плюс пропуски дней)
+    if (st?.direction?.time && st?.time?.date) return st.time.date;
+    try {
+        const chat = ctx().chat || [];
+        const from = nnbOutfitMesCtx >= 0 && nnbOutfitMesCtx < chat.length ? nnbOutfitMesCtx : chat.length - 1;
+        for (let i = from; i >= Math.max(0, from - 30); i--) {
+            const m = chat[i];
+            if (!m || m.is_system || typeof m.mes !== 'string') continue;
+            const h = nnbParseStoryHeader(m.mes);
+            if (!h?.dateText) continue;
+            const iso = nnbFixYearSlip(parseDateText(h.dateText, st?.time?.date || undefined), st?.time?.date);
+            if (iso) return iso;
+        }
+    } catch (e) { /* ignore */ }
+    return st?.time?.date || '';
+}
 // Приводит одежду героя в тексте кадра/слота к запомненной. Видимость по кадру: в портрете не добавляем брюки и обувь
 // Канон-тег (zen'in naoya) тянет за собой каноничный костюм и перебивает одежду из сюжета — усиливаем вес сюжетной одежды
 function nnbWeightOutfitAgainstCanon(text, outfit) {
@@ -11891,7 +11910,7 @@ function nnbIsHeroineName(name) {
 function nnbHeroOutfitMemory(st) {
     if (!st) return {};
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') st.heroOutfits = {};
-    const today = st.time?.date || '';
+    const today = nnbOutfitDay(st);
     const out = {};
     for (const [k, v0] of Object.entries(st.heroOutfits)) {
         const v = (v0 && Number.isInteger(v0.onlyMes) && v0.onlyMes !== nnbOutfitMesCtx) ? v0.prev : v0;
@@ -11931,12 +11950,13 @@ function nnbRememberHeroOutfit(st, name, en, onlyMes = null) {
     const key = String(name).toLowerCase().replace(/ё/g, 'е');
     const toks = nnbOutfitTokens(en);
     if (!toks.length) return;
-    const prevRemoved = st.heroOutfits[key]?.date === (st.time?.date || '') ? st.heroOutfits[key]?.removed : null;
+    const outfitDay = nnbOutfitDay(st);
+    const prevRemoved = st.heroOutfits[key]?.date === outfitDay ? st.heroOutfits[key]?.removed : null;
     const rm = Array.isArray(prevRemoved) ? prevRemoved : [];
     const kept = toks.filter(t => !rm.some(r => nnbClothCat(t) === r.cat && new RegExp(`\\b${r.sig}\\b`, 'i').test(t)));
     if (!kept.length) return;
     const old = st.heroOutfits[key];
-    const rec = { name, en: kept.join(', '), date: st.time?.date || '', at: ctx().chat?.length ?? 0, ...(rm.length ? { removed: rm } : {}) };
+    const rec = { name, en: kept.join(', '), date: outfitDay, at: ctx().chat?.length ?? 0, ...(rm.length ? { removed: rm } : {}) };
     if (Number.isInteger(onlyMes)) {
         // чужая одежда на один пост: прежнюю свою одежду держим рядом, чтобы со следующего поста вернуть её
         rec.onlyMes = onlyMes;
@@ -13873,7 +13893,8 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
                                 nnbRememberHeroOutfit(st, h.name, cap, borrowedHere && Number.isInteger(nnbOutfitMesCtx) && nnbOutfitMesCtx >= 0 ? nnbOutfitMesCtx : null);
                                 if (borrowedHere) logImageDiag(`👔 «${h.name}» в чужой одежде — запоминаю только на этот пост`);
                                 try { ctx().saveMetadata(); } catch (e) { /* ignore */ }
-                                if (nnbOutfitTokens(cap).length) logImageDiag(`👔 Одежда «${h.name}» запомнена`, nnbOutfitTokens(cap).join(', '));
+                                // героиню не запоминаем (её одежда из гардероба) — и в журнал не пишем, что запомнили
+                                if (nnbOutfitTokens(cap).length && !nnbIsHeroineName(h.name)) logImageDiag(`👔 Одежда «${h.name}» запомнена`, nnbOutfitTokens(cap).join(', '));
                             }
                         });
                     }
