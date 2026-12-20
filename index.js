@@ -3357,8 +3357,14 @@ function setSceneAdvancePrompt(text) {
     ctx().setExtensionPrompt(INJECT_FF_KEY, ffActiveText, POS_IN_CHAT, 0, false, 0);
 }
 
+// Скрытые служебные блоки модели (план хода, размышления): на экране их не видно, рисовать и цитировать их нельзя.
+// Пример: <rp_plan>- Mood & Continuity: …</rp_plan> в начале поста — раньше становился первой страницей манхвы с английскими подписями.
+const NNB_HIDDEN_BLOCK_RE = /<((?:[a-z][\w]*[_-])?(?:plan|planning|think|thinking|reasoning|scratchpad|analysis)(?:[_-][\w-]*)?)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/gi;
+function nnbStripHiddenBlocks(text) {
+    return String(text ?? '').replace(NNB_HIDDEN_BLOCK_RE, '');
+}
 function stripActionTags(text) {
-    return String(text ?? '')
+    return nnbStripHiddenBlocks(text)
         .replace(/<(think|thinking|reasoning)>[\s\S]*?<\/(think|thinking|reasoning)>/gi, '')
         .replace(/<!--\s*ACTIONS\s*[:：][\s\S]*?-->/gi, '')
         .replace(/<!--\s*(?:SPARK|STATE)\s*[:：][\s\S]*?-->/gi, '')
@@ -6398,6 +6404,14 @@ async function drawViaNovelAi(prompt, orient = 'portrait', refs = null) {
     if (/NOT looking at viewer/i.test(cleanPrompt) && !/looking at viewer/i.test(negPrompt)) {
         negPrompt = `looking at viewer, looking at camera, eye contact with viewer, ${negPrompt}`;
     }
+    // Парик / маска в руке: NovelAI дорисовывает из них лишнего человека (черноволосая голова рядом с Юлем, который держит снятый парик)
+    {
+        const allTxt = [cleanPrompt, ...(Array.isArray(refs?.charCaptions) ? refs.charCaptions : [])].join(', ');
+        if (/\b(?:holding|removing|pulling off|taking off|dropping|dropped|discarded)\b[^,]{0,25}\b(?:wig|mask)\b|\b(?:wig|mask) in (?:hand|lowered hand)\b|\b(?:wig|mask) on (?:floor|ground|table)\b/i.test(allTxt) && !/\bextra person\b/i.test(negPrompt)) {
+            negPrompt = `extra person, extra head, disembodied head, ${negPrompt}`;
+            logImageDiag('🎭 Парик/маска в руке: запрет на лишнего человека и лишнюю голову');
+        }
+    }
 
     // Стандартные разрешения Opus Free (832x1216)
     let width = 832, height = 1216;
@@ -7174,7 +7188,7 @@ function stripRoleplayHeaderBracketsAndWeirdSpaces(rawStr) {
 
 // forcePages: ровно столько страниц (для дорисовки главы, начатой при других рамках «от … до …»)
 function splitPostIntoComicChunks(rawPostText, targetChunkChars = 540, forcePages = 0) {
-    const rawWithSceneMarkers = String(rawPostText || '')
+    const rawWithSceneMarkers = nnbStripHiddenBlocks(rawPostText || '')
         .replace(/<[^>]+>/g, '')
         .replace(/\r\n/g, '\n')
         .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
@@ -9983,7 +9997,7 @@ async function askSceneCameraMode(existingMeta = null, forceAsk = false, mesId =
         const chatArr = ctx().chat || [];
         let targetPostIdx = Number.isInteger(mesId) ? mesId : (chatArr.length - 1);
         while (targetPostIdx >= 0 && (!chatArr[targetPostIdx] || chatArr[targetPostIdx].is_system)) targetPostIdx--;
-        const targetPostRaw = chatArr[targetPostIdx]?.mes || '';
+        const targetPostRaw = nnbStripHiddenBlocks(chatArr[targetPostIdx]?.mes || '');
         let postChunks = splitPostIntoComicChunks(targetPostRaw);
 
         const framesAndLinesRow = $('<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:8px; margin-bottom:8px; font-size:0.84em;"></div>');
@@ -10339,7 +10353,8 @@ function isDetailOrMacroPanelPrompt(rawPrompt) {
 }
 // ===== Замок внешности: волосы/глаза/уши/хвост/очки героя берутся из его «Внешности (англ.)» и не смешиваются с другими героями =====
 const NNB_IDENT_RE = /\b(hair|bangs|ponytail|braid|twintails|bun|eyes|sclera|glasses|eyewear|ears|tail|skin|freckles|mole|scar|horns|antennae?|beard|stubble|piercing|fangs|tattoos?)\b/i;
-const NNB_LOCK_HAIR_COLOR_RE = /\b(jet[- ]black|black|dark brown|light brown|brown|blonde|blond|golden|yellow|white|silver|grey|gray|platinum|red|crimson|orange|ginger|auburn|copper|caramel|chestnut|pink|blue|green|purple|violet|teal|ash|dark)\b/i;
+// цвет из двух слов («dark magenta») целиком: раньше бралось одно «dark», и у Юля к рукам дописывалось «dark hair»
+const NNB_LOCK_HAIR_COLOR_RE = /\b((?:(?:dark|light|deep|pale|pastel|bright|dusty|ash)[- ])?(?:jet[- ]black|black|brown|blonde|blond|golden|yellow|white|silver|grey|gray|platinum|red|crimson|orange|ginger|auburn|copper|caramel|chestnut|pink|blue|green|purple|violet|teal|magenta|lavender|burgundy|maroon|plum|cyan|navy|rose)|ash|dark)\b/i;
 function nnbIdentityTokens(appEn) {
     return String(appEn || '').split(/\s*,\s*/).map(x => x.trim().replace(/^\d+(?:\.\d+)?::|::$/g, '').trim())
         .filter(x => x && NNB_IDENT_RE.test(x) && x.split(/\s+/).length <= 8 && !/^no\s/i.test(x)
@@ -10709,7 +10724,9 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         const al = a.alias.toLowerCase().replace(/ё/g, 'е');
         if (seen.has(al) || !castLow.some(cn => cn === al || (cn.length >= 3 && al.length >= 3 && (cn.includes(al) || al.includes(cn))))) continue;
         seen.add(al);
-        const ident = nnbIdentityTokens(a.en);
+        // у облика важна и фигура: переодетому парню NovelAI по «1girl» дорисовывает грудь, если не держать «flat chest»
+        const ident = [...nnbIdentityTokens(a.en), ...String(a.en).split(/\s*,\s*/).map(x => x.trim())
+            .filter(x => /^(?:\d+(?:\.\d+)?::)?\s*(?:flat chest|small breasts|slender|petite|androgynous|otoko no ko|narrow shoulders|thin)\s*(?:::)?$/i.test(x))];
         let gender = '';
         try { gender = guessCardGender({ name: a.alias, appearanceEn: a.en }, null); } catch (e) { /* ignore */ }
         out.push({ name: a.alias, gender, ident, feats: nnbFeatWords(ident.join(', ')), learned: false, outfit: nnbOutfitTokens(a.en).join(', '), canon: '', postCats: postCatsMap ? (postCatsMap[al] || null) : null, full: false, removed: null, altOf: a.of });
@@ -10731,6 +10748,11 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
         out.push({ name: nm, gender: st.castLooks?.[normNm(nm)]?.gender || '', ident, feats: nnbFeatWords(ident.join(', ')), learned: true, outfit: outfitKey ? outfitMap[outfitKey] : '', canon: '', postCats: postCatsMap ? (postCatsMap[normNm(nm)] || null) : null, full: false, removed: null });
     }
     out.strangers = castNames.filter(nm => !inReg(nm));
+    // На странице есть и облик (Юри), и сам герой (Юль снимает парик): он ещё в одежде облика, его обычную одежду не навязываем
+    for (const alt of out.filter(x => x.altOf)) {
+        const owner = out.find(x => !x.altOf && normNm(x.name) === normNm(alt.altOf));
+        if (owner && owner.outfit) { logImageDiag(`🎭 На странице «${alt.name}» и «${owner.name}»: обычную одежду «${owner.name}» не держу, она по тексту`, owner.outfit); owner.outfit = ''; }
+    }
     // Слоты 1-го кадра: кому из героев какой слот. Для героя без «Внешности (англ.)» запоминаем его внешность из этого слота
     const p1 = parsePanelTextAndCharSlots(firstPanelRaw || '');
     const p1Caps = (p1.charCaptions || []).length ? p1.charCaptions
@@ -11663,7 +11685,9 @@ function nnbEnforcePageCastOnFrame(desc, caps, pageCast, panelSpeakers = [], st 
             const sleeves = lockClothes && h.outfit ? nnbOutfitTokens(h.outfit).filter(t => ['outer', 'top', 'dress'].includes(nnbClothCat(t))).slice(0, 2).map(t => `${t} sleeve`) : [];
             // цвет волос коротким тегом: если прядь попадёт в кадр, она будет его цвета, а не чужой (беловолосая вместо Ирмы)
             const hairCol = ((h.ident || []).join(', ').match(new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i')) || [])[0] || '';
-            const hairTag = hairCol && !/\bhair\b/i.test(low) ? [`${hairCol.toLowerCase()} hair`] : [];
+            // «touching hair», «hairpins» без цвета — тоже дописываем цвет (иначе NovelAI рисует блондинку вместо Юри)
+            const hasHairColor = new RegExp(NNB_LOCK_HAIR_COLOR_RE.source + '(?=[^,]*\\bhair\\b)', 'i').test(low);
+            const hairTag = hairCol && !hasHairColor ? [`${hairCol.toLowerCase()} hair`] : [];
             const headTag = !/\b(head out of frame|face out of frame|cropped head|lips|mouth|face|eyes)\b/i.test(low) ? ['head out of frame'] : [];
             const add = [...headTag, ...skin, ...hairTag, ...sleeves].filter(t => !low.includes(t.toLowerCase()));
             if (add.length) {
@@ -13601,7 +13625,7 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             if (activeComicOpts.linesMode !== 'off' && !verifiedQuotes.length) {
                 const targetMsgObj = ctx().chat?.[targetMesIdx];
                 const prevMsgObj = targetMesIdx > 0 ? ctx().chat?.[targetMesIdx - 1] : null;
-                const fullPostTxt = String(targetMsgObj?.mes || '');
+                const fullPostTxt = nnbStripHiddenBlocks(targetMsgObj?.mes || '');
                 // Если рисуется конкретный кусочек поста (chunkText), проверяем и извлекаем реплики в первую очередь именно из этого кусочка!
                 const primaryQuoteSource = (activeComicOpts.chunkText && String(activeComicOpts.chunkText).trim())
                     ? String(activeComicOpts.chunkText).trim()
