@@ -789,7 +789,9 @@ const GENRE_HINTS = {
 
   // ===== Шапка поста: [Date: 31/03/2025, Monday | Time: 13:30] [Location: …] — если рассказчик её пишет, время и место ведёт она =====
   function nnbParseStoryHeader(text) {
-      const raw = String(text || '').slice(0, 600);
+      // скрытый план модели (<rp_plan>…) стоит перед шапкой и длиннее 600 знаков: шапка не находилась, дата застревала,
+      // и одежда прошлого дня считалась сегодняшней (21.12: Юль в футболке 23.10 получил блузку от 14.10)
+      const raw = nnbStripHiddenBlocks(String(text || '')).trimStart().slice(0, 600);
       const out = {};
       const dm = raw.match(/\[\s*(?:date|дата)\s*[:：]\s*([^\]|\n]+)/i);
       if (dm) out.dateText = dm[1].trim();
@@ -8700,7 +8702,8 @@ function verifyComicQuotesAgainstStory(llmQuotes, storyText, lastPostText, defau
                     const vFirst = (posV < 0 || posM < 0 || posV <= posM);
                     const firstStr = vFirst ? verified[i].text : md.text;
                     const secondStr = vFirst ? md.text : verified[i].text;
-                    const t1 = /[.!?…]$/.test(firstStr) ? firstStr : (firstStr + '.');
+                    // реплика, разорванная словами автора, кончается запятой: «красивый,» + «.» давало «красивый,.» (21.12)
+                    const t1 = /[.!?…]$/.test(firstStr) ? firstStr : (firstStr.replace(/[\s,;:—–-]+$/, '') + '.');
                     verified[i].text = `${t1} ${secondStr}`.trim();
                     const key = norm(md.text);
                     seen.add(key);
@@ -10659,7 +10662,8 @@ function nnbStripNameTokensForNai(text, names) {
 // оказывалось по два Кайлара и две Ани: в откровенном кадре приметы не доставались никому (16.12)
 function nnbNameSkeleton(name) {
     const map = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
-    const first = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+    const words = String(name || '').trim().toLowerCase().split(/\s+/);
+    const first = words.find(w => w.length >= 3) || words[0] || '';
     const lat = [...first].map(ch => map[ch] ?? ch).join('').replace(/[^a-z]/g, '').replace(/c(?!h)/g, 'k').replace(/w/g, 'v').replace(/kh/g, 'h');
     return { first: lat[0] || '', lat: lat.replace(/iy$/, 'i').replace(/ia(?=$)/, 'iya'), skel: lat.replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1') };
 }
@@ -10776,6 +10780,7 @@ function nnbBuildPageCast(st, cast, firstPanelRaw, outfitMap = {}, postCatsMap =
 }
 // Реестр героев страницы: внешность и одежда каждого. Общий для покадровой манхвы и для страницы одной картинкой
 async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
+    if (Number.isInteger(mesId)) nnbSetOutfitMesCtx(mesId); // день одежды берётся по шапке этого поста (nnbOutfitDay)
     // У героя из CAST нет «Внешности (англ.)» → без неё двух героинь одного пола не различить. Составляем один раз
     await nnbAutoFillCastAppearance(st, mesId, comicOpts, cast);
     // Текст поста главнее памяти одежды: что сдали/сняли — убираем, другой цвет/материал — исправляем
@@ -11516,7 +11521,10 @@ function nnbPageLayoutRects(ctx2d, W, H, layoutRects) {
 // Имя героя латиницей так, как его пишет модель в тегах: Аня → Anya, Кайлар → Kailar/Kaylar, Сугуру → Suguru
 function nnbNameLatinRe(name) {
     const map = { а: 'a', б: 'b', в: '[vw]', г: 'g', д: 'd', е: '(?:e|ye)', ё: '(?:yo|e|io)', ж: '(?:zh|j)', з: 'z', и: '[iy]', й: '[iy]?', к: '(?:k|c)', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: '(?:u|oo)', ф: '(?:f|ph)', х: '(?:kh|h)', ц: '(?:ts|c)', ч: '(?:ch|tch)', ш: 'sh', щ: '(?:shch|sch)', ъ: '', ы: '[yi]', ь: '', э: 'e', ю: '(?:yu|iu|u)', я: '(?:ya|ia|a)' };
-    const first = String(name || '').trim().split(/\s+/)[0].toLowerCase();
+    // первое слово от трёх букв: у «Ын Сиан» короткое «Ын» пропускаем, иначе имя Сиан не узнавалось вовсе —
+    // «Eun Sian» оставался тегом для NovelAI, и кадр не привязывался к ней по имени (21.12)
+    const words = String(name || '').trim().toLowerCase().split(/\s+/);
+    const first = words.find(w => w.length >= 3) || words[0] || '';
     if (first.length < 3) return null; // «Ян» → «an» совпало бы с обычным словом
     const body = /[а-яё]/.test(first)
         ? [...first].map(ch => map[ch] ?? ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
@@ -11789,12 +11797,20 @@ const NNB_BORROWED_CLOTHES_RU_RE = new RegExp('(?:^|[^а-яё])в\\s+(?:её|е�
 let nnbOutfitMesCtx = -1; // пост, который сейчас рисуем (для одежды «на один пост»)
 // День для памяти одежды: дата из шапки поста ([Date: 23/10/2024]), даже если ход времени в Блокноте выключен.
 // Раньше дата истории стояла на месте, и субботняя блузка Юри надевалась на Юля в среду
+function nnbSetOutfitMesCtx(i) { nnbOutfitMesCtx = i; }
 function nnbOutfitDay(st) {
-    // ход времени включён — дата Блокнота главная (она и так берётся из шапок, плюс пропуски дней)
-    if (st?.direction?.time && st?.time?.date) return st.time.date;
     try {
         const chat = ctx().chat || [];
         const from = nnbOutfitMesCtx >= 0 && nnbOutfitMesCtx < chat.length ? nnbOutfitMesCtx : chat.length - 1;
+        // шапка самого рисуемого поста точнее всего (рисуют старый пост — одежда его дня)
+        const own = chat[from];
+        if (own && !own.is_system && typeof own.mes === 'string') {
+            const h0 = nnbParseStoryHeader(own.mes);
+            const iso0 = h0?.dateText ? nnbFixYearSlip(parseDateText(h0.dateText, st?.time?.date || undefined), st?.time?.date) : null;
+            if (iso0) return iso0;
+        }
+        // ход времени включён — дата Блокнота главная (она и так берётся из шапок, плюс пропуски дней)
+        if (st?.direction?.time && st?.time?.date) return st.time.date;
         for (let i = from; i >= Math.max(0, from - 30); i--) {
             const m = chat[i];
             if (!m || m.is_system || typeof m.mes !== 'string') continue;
@@ -13468,6 +13484,35 @@ async function drawScene(popupEl, mesId, camMode = 'third', reuseMeta = null, fo
             }
             const afterFix = [desc, ...charCaptions, ...panelPrompts].join(' ### ');
             if (afterFix !== beforeFix) logImageDiag('Страж внешности: восстановлен канон-тег NPC / сцены', afterFix);
+            // Вид из глаз героини: её самой в кадре нет. Модель тегов иногда всё равно пишет её в CAST и даёт ей слот CHAR,
+            // и NovelAI рисует героиню вторым человеком напротив себя (21.12: чистый взгляд из глаз Ханы — 2girls, слот с розовыми волосами)
+            if (!comicOpts?.enabled && !panelPrompts.length && nnbCamIsPov(camMode) && cast.length && cast[0] !== '__none__') {
+                try {
+                    const uName = String(ctx().name1 || '').toLowerCase().replace(/ё/g, 'е');
+                    const isMe = cn => !!uName && (cn === uName || (cn.length >= 3 && uName.length >= 3 && (cn.includes(uName) || uName.includes(cn))));
+                    if (cast.some(isMe)) {
+                        const rest = cast.filter(cn => !isMe(cn));
+                        const me = nnbBuildPageCast(st, [uName], '')[0];
+                        const others = rest.length ? nnbBuildPageCast(st, rest, '') : [];
+                        const dropped = { girl: 0, boy: 0 };
+                        if (me && charCaptions.length) {
+                            const keep = [];
+                            for (const cap of charCaptions) {
+                                const g = /\b1girl\b/i.test(cap) ? 'girl' : /\b1boy\b/i.test(cap) ? 'boy' : '';
+                                if (nnbMatchHero([...others, me], cap, g || null) === me) { dropped[g || me.gender || 'girl']++; continue; }
+                                keep.push(cap);
+                            }
+                            charCaptions = keep;
+                        }
+                        for (const g of ['girl', 'boy']) {
+                            if (!dropped[g]) continue;
+                            desc = desc.replace(new RegExp(`\\b([2-6])${g}s\\b`, 'i'), (m0, n0) => { const k = Math.max(1, Number(n0) - dropped[g]); return k === 1 ? `1${g}` : `${k}${g}s`; });
+                        }
+                        cast = rest;
+                        logImageDiag('👁 Вид из глаз: героиня убрана из кадра', `CAST без «${uName}»${dropped.girl + dropped.boy ? `, убрано слотов: ${dropped.girl + dropped.boy}` : ''}`);
+                    }
+                } catch (e) { console.warn('[npc_notebook] pov self removal', e); }
+            }
             // Обычная картинка (не манхва): теги из карточек героев подставляем так же, как в кадрах манхвы.
             // Раньше они шли модели только подсказкой, и она рисовала по русскому описанию (у Юля чёрные волосы вместо тёмно-пурпурных).
             // Одежду не держим: в одиночной сцене она идёт по тексту поста.
