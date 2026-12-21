@@ -3,3 +3,4 @@ _tests/image_confusion/sample/
 _tests/image_confusion/report*
 _tests/baselines/
 _tests/fixtures/
+_tests/image_confusion/data*/
