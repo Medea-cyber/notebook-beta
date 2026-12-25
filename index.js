@@ -1745,6 +1745,17 @@ function stripParenRole(nameStr) {
     return normName(nameStr).replace(/\([^)]*\)/g, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Одно имя в разных падежах («Лена/Лену», «Марк/Марка») или полное и краткое («Алекс/Александр»).
+// Раньше хватало общего начала, и «Марк» считался «Мартой», а «Мария» — «Мариной»
+const NNB_NAME_ENDING_RE = /^(?:[аеиоуыэюяьй]{0,2}|ой|ей|ом|ем|ём|ью|ою|ею)$/;
+function nnbSameNameForm(x, y) {
+    if (x.length < 4 || y.length < 4) return false;
+    if (x.startsWith(y) || y.startsWith(x)) return true;
+    let i = 0;
+    while (i < x.length && i < y.length && x[i] === y[i]) i++;
+    return i >= 3 && NNB_NAME_ENDING_RE.test(x.slice(i)) && NNB_NAME_ENDING_RE.test(y.slice(i));
+}
+
 function matchesCharacterName(nameA, nameB) {
     const rawA = normName(nameA);
     const rawB = normName(nameB);
@@ -1759,7 +1770,7 @@ function matchesCharacterName(nameA, nameB) {
     if (!tokA.length || !tokB.length) return false;
     // Если одно имя — сокращённое («Наоя» или «Виктор»), а другое — полное («Наоя Дзэнин» или «Виктор Морозов»)
     const [shortToks, longToks] = tokA.length <= tokB.length ? [tokA, tokB] : [tokB, tokA];
-    if (shortToks.every(st => st.length >= 3 && longToks.some(lt => lt === st || (lt.length >= 4 && st.length >= 4 && (lt.startsWith(st.slice(0, -1)) || st.startsWith(lt.slice(0, -1))))))) {
+    if (shortToks.every(st => st.length >= 3 && longToks.some(lt => lt === st || nnbSameNameForm(st, lt)))) {
         return true;
     }
     return false;
@@ -1790,7 +1801,71 @@ function findRel(st, a, b) {
     });
 }
 
-const REL_INJECT_HEADER = '[Relationships and ties between characters — the canon of their dynamics. Keep to these lines in conversations, glances, sympathies and arguments.]';
+// Связи — это факты и нерешённое, а не вывод о чувствах: готовый вывод в каждом посте («безоговорочное доверие») сам себя усиливал,
+// и все отношения становились сладкими. Что герой чувствует, решает модель ролевой.
+const REL_INJECT_HEADER = '[Between the characters: who they are to each other, what has happened and what is still unsettled. These are events, not feelings: what a character feels now you decide from their personality, this history and the current scene; it may be mixed, change or cool. What is unsettled stays unsettled until the characters deal with it in the story, a warm scene does not cancel it. Do not bring it up in every post and do not invent quarrels.]';
+const NNB_REL_OPEN_MAX = 6;
+
+function nnbRelOpen(r) { return (Array.isArray(r?.open) ? r.open : []).filter(o => o && o.text); }
+// Героиня — либо имя персоны, либо имя, которого нет среди героев (персону могли переименовать или сменить посреди истории)
+function nnbRelIsUserPair(r, st = store()) {
+    const names = storyNames();
+    const known = [names.char, ...(names.chars || []), st?.mainCharCard?.name, ...(st?.npcs || []).map(n => n?.name)].filter(Boolean);
+    const isUser = x => (!!names.user && matchesCharacterName(x, names.user)) || !known.some(k => matchesCharacterName(x, k));
+    return isUser(r.a) || isUser(r.b);
+}
+// Старая автоматическая запись о героине — вывод о чувствах; пока размышление не перепишет её фактами, в ролевую она не идёт
+function nnbRelIsOldVerdict(r, st = store()) { return !!r && !r.locked && !(Number(r.v) >= 2) && nnbRelIsUserPair(r, st); }
+function nnbRelLine(r) {
+    const open = nnbRelOpen(r).map(o => o.text).join('; ');
+    return `${r.a} ${r.arrow || '↔'} ${r.b}${r.type ? ` [${r.type}]` : ''}${r.desc ? `: ${r.desc}` : ''}${open ? ` | still unsettled: ${open}` : ''}`;
+}
+function nnbRelInjection(st) {
+    const lines = (st?.relationships || []).map(r => {
+        if (!nnbRelIsOldVerdict(r, st)) return `— ${nnbRelLine(r)}`;
+        return nnbRelOpen(r).length ? `— ${nnbRelLine({ ...r, type: '', desc: '' })}` : '';
+    }).filter(Boolean);
+    return lines.length ? `${REL_INJECT_HEADER}\n${lines.join('\n')}` : '';
+}
+// Одно и то же другими словами: дешёвая модель любит записывать одну обиду по нескольку раз
+function nnbSameMatter(a, b) {
+    const w = x => new Set((String(x || '').toLowerCase().replace(/ё/g, 'е').match(/[a-zа-я]{4,}/g) || []).map(s => s.slice(0, 5)));
+    const A = w(a), B = w(b);
+    if (!A.size || !B.size) return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+    let hit = 0;
+    for (const s of A) if (B.has(s)) hit++;
+    return hit / Math.min(A.size, B.size) >= 0.6 && hit >= Math.min(3, A.size, B.size);
+}
+// «[Имя1 ↔ Имя2]: текст» — имя в скобках может быть с дефисом («Жан-Поль»)
+function nnbParsePairLine(line, cmd) {
+    const head = new RegExp(`^${cmd}(?=[\\s\\[:：])\\s*[:：]?\\s*`, 'i');
+    if (!head.test(line)) return null;
+    const rest = line.replace(head, '');
+    const m = rest.match(/^\[([^\[\]]+?)\s*(↔|<->|->|→|\s[—–+]\s)\s*([^\[\]]+?)\]\s*[:：—–-]?\s*(.+)$/)
+        || rest.match(/^\[?([^\[:：—–\n]+?)\s*(↔|<->|->|→|—|–|\+)\s*([^\]:：—–\n]+?)\]?\s*[:：—–-]\s*(.+)$/);
+    if (!m) return null;
+    return { a: m[1].trim(), arrow: (m[2] === '->' || m[2] === '→') ? '→' : '↔', b: m[3].trim(), rest: m[4].trim() };
+}
+function nnbAddUnsettled(st, rel, text, at) {
+    const body = String(text || '').trim().replace(/^["«]|["»]$/g, '').slice(0, 300);
+    if (body.length < 4 || /^(?:нет|ничего|none|—|-)[.!]?$/i.test(body)) return false;
+    if (!Array.isArray(rel.open)) rel.open = [];
+    if (rel.open.some(o => nnbSameMatter(o.text, body))) return false;
+    if (rel.open.length >= NNB_REL_OPEN_MAX) {
+        console.log(`[npc_notebook] unsettled list of ${rel.a}/${rel.b} is full (${NNB_REL_OPEN_MAX}), skipped: ${body}`);
+        return false;
+    }
+    rel.nextOpen = Math.max(Number(rel.nextOpen) || 1, ...rel.open.map(o => (Number(o.id) || 0) + 1));
+    rel.open.push({ id: rel.nextOpen++, text: body, at });
+    return true;
+}
+function nnbSettle(rel, openId, how, at) {
+    const o = nnbRelOpen(rel).find(x => Number(x.id) === Number(openId));
+    if (!o) return false;
+    rel.open = rel.open.filter(x => x !== o);
+    rel.settled = [...(Array.isArray(rel.settled) ? rel.settled : []), { text: o.text, how: String(how || '').trim().slice(0, 300), at }].slice(-6);
+    return true;
+}
 
 function getActiveSceneHeroSet(st, forThink = false) {
     const active = new Set();
@@ -1836,10 +1911,13 @@ function formatRelationships(st, forThink = false) {
         const typeStr = r.type ? ` [${r.type}]` : '';
         if (forThink) {
             let line = `R${r.id} ${r.a} ${arrow} ${r.b}${typeStr}: ${r.desc || ''}`;
-            if (r.locked) line += ' (edited by hand — don\'t change)';
+            if (r.locked) line += ' (edited by hand — don\'t change this line; UNSETTLED and SETTLED are fine)';
+            else if (!(Number(r.v) >= 2)) line += ' (OLD FORMAT, a verdict about feelings: rewrite it now with REL as concrete facts)';
+            for (const o of nnbRelOpen(r)) line += `\n   R${r.id}.${o.id} unsettled: ${o.text}`;
+            for (const x of (Array.isArray(r.settled) ? r.settled : []).slice(-3)) line += `\n   settled: ${x.text} → ${x.how}`;
             return line;
         }
-        return `— ${r.a} ${arrow} ${r.b}${typeStr}: ${r.desc || ''}`;
+        return `— ${nnbRelLine(r)}`;
     }).join('\n');
 }
 
@@ -2202,16 +2280,10 @@ function nnbMergeMainCharDuplicates(st, mc) {
     return dups.length;
 }
 
-// Для рассказчика — без цифр: голое «дружба 45/100» модели переписывают прямо в пост. Цифры нужны только размышлению блокнота.
-function nnbTierWords(label) { return String(label || '').replace(/^[^\p{L}]+/u, '').trim().toLowerCase(); }
-function formatNpcScaleSummary(n, forThink = false) {
+// Шкалы видят только игрок, размышление блокнота и режиссёр. В ролевую они не идут ни цифрами, ни словами:
+// «близкие люди, глубокое чувство» в каждом посте не оставляло герою места обидеться или остыть.
+function formatNpcScaleSummary(n) {
     ensureNpcScales(n);
-    if (!forThink) {
-        const rel = isRomanticTarget(n)
-            ? `${nnbTierWords(friendshipTierLabel(n.friendship))}; romantically — ${nnbTierWords(romanceTierLabel(n.romance))}`
-            : nnbTierWords(friendshipTierLabel(n.friendship));
-        return `(internal, never put into the text) with {{user}}: ${rel}.`;
-    }
     if (!isRomanticTarget(n)) {
         return `Отношение к {{user}}: ${n.friendship}/100 (${friendshipTierLabel(n.friendship)}).`;
     }
@@ -2247,7 +2319,7 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
             if (forThink) line += ' (do NOT shorten or rewrite the existing description — if important new facts about this character came out in the chat, add them via NPCFACT)';
             if (n.status) line += `\n   ${forThink ? 'Сейчас' : 'Now'}: ${n.status}`;
             // Наряды героев рассказчику не шлём: описание одежды тратит токены каждый ход, а картинки берут его из гардероба сами
-            line += `\n   ${formatNpcScaleSummary(n, forThink)}`;
+            if (forThink) line += `\n   ${formatNpcScaleSummary(n)}`;
             fullLines.push(line);
         } else {
             // Если карточка короткая (до 420 символов) — не режем её вообще! Сжимаем только огромные многоабзацные досье отсутствующих за кадром НПС,
@@ -2261,7 +2333,7 @@ function formatNpcs(list, forThink = false, st = store(), mode = 'all') {
             }
             const extraTraits = [
                 n.status ? `${forThink ? 'Сейчас' : 'Now'}: ${n.status}` : '',
-                forThink ? `Дружба: ${n.friendship}/100 (${friendshipTierLabel(n.friendship)})` : `with {{user}}: ${nnbTierWords(friendshipTierLabel(n.friendship))}`,
+                forThink ? `Дружба: ${n.friendship}/100 (${friendshipTierLabel(n.friendship)})` : '',
                 n.dream ? `${forThink ? 'Мечта' : 'Dream'}: ${n.dream}` : '',
                 n.likes ? `${forThink ? 'Любит' : 'Likes'}: ${n.likes}` : '',
             ].filter(Boolean).join(' | ');
@@ -2299,11 +2371,14 @@ ${formatRelationships(st, true)}
 ` : ''}
 Commands for them (one per line, together with the rest):
 NPC [Name]: a full, detailed description for NEW characters not yet in the list above — including ones only mentioned so far (a relative, an ex, a colleague) as soon as the messages give their name or details (put ALL important details of looks, biography, personality, profession and facts the player gave into one line, no limit on sentences).
-NPCFACT [Name]: a new important fact for an EXISTING character (1–4 sentences on one line). Use it ONLY when the latest messages revealed a significant detail of biography, looks, past, personality or an important turn in relationships that is not in the card yet. This also covers what came out about them personally: what really hooks them or, on the contrary, cools them and pushes them away, what they fear, dream of, love and can't stand (write it as a living fact about the character, not as a list). The old description is NOT erased — the new fact is appended to its end (don't record petty everyday trivia from a single scene!).
+NPCFACT [Name]: a new important fact for an EXISTING character (1–4 sentences on one line). Use it ONLY when the latest messages revealed a significant detail of biography, looks, past, personality or an important turn in relationships that is not in the card yet (write the event itself, not a verdict like «полностью ей доверяет»). This also covers what came out about them personally: what really hooks them or, on the contrary, cools them and pushes them away, what they fear, dream of, love and can't stand (write it as a living fact about the character, not as a list). The old description is NOT erased — the new fact is appended to its end (don't record petty everyday trivia from a single scene!).
 NPCSTATE [Name]: what the character is doing RIGHT NOW in the last 1–2 chat messages (always update it for ${charName} and the NPCs present in the scene! If the previous scene — intimacy, an argument, a trip — ended several posts ago, replace the old status with what the character is doing now).
-SCALE [Name]: дружба=number_or_shift | романтика=number_or_shift — update the scales if the relationship noticeably changed (for ordinary NPCs — only «дружба=...»).${relsOn ? `
-REL [Name1 ↔ Name2]: type | how they feel about each other (or REL [Name1 → Name2]).
-DROP #R1 — if the tie fell apart.` : ''}`;
+SCALE [Name]: дружба=number_or_shift | романтика=number_or_shift — update the scales if the relationship noticeably changed (for ordinary NPCs — only «дружба=...»). They go down as readily as up: a lie, a refusal, a hurt or a disappointment lowers them, and a pleasant scene alone is no reason to raise them.${relsOn ? `
+Ties are a record of FACTS, not a verdict about feelings: the storyteller decides what a character feels, your job is that nothing that happened between them gets lost.
+REL [Name1 ↔ Name2]: who they are to each other | what happened between them that still matters (or REL [Name1 → Name2]). First part: plain role words (соседи, напарники, встречаются, бывшие). Second part: 1–3 concrete deeds or words from the chat, the unpleasant ones as well as the pleasant ones, and where the two want different things. Instead of verdicts and superlatives («безоговорочное доверие», «полная преданность», «глубокая любовь») write what the person did or said. The new line replaces the old one, so carry over the facts that still hold.
+UNSETTLED [Name1 ↔ Name2]: one matter the chat has left open between them: a lie, a secret one keeps from the other, an unanswered question, a broken or unkept promise, a hurt, a refusal, an argument cut short. Only what is really in the chat and not in the list yet; if there is nothing, write nothing.
+SETTLED #R1.1: how exactly it was resolved — only when the characters talked it over or acted on it in the chat. A kiss, a tender scene or time passing does not settle it.
+DROP #R1 — only for a record made by mistake. A breakup or a falling-out is a new REL line, not a DROP.` : ''}`;
 }
 function formatArcs(st, forThink = false, includeEvolved = true) {
     const need = Math.max(1, Number(settings().minStimuli) || 2);
@@ -3229,7 +3304,8 @@ function updateInjection() {
     try { dripLine = st ? nnbDripInjection(st) : ''; } catch (e) { dripLine = ''; }
     const showIntrigues = st?.direction?.intrigues && st.intrigues.length;
     const showNpcs = st?.direction?.npcs && (st.npcs.length || st.mainCharCard);
-    const showRels = st?.direction?.npcs && st.direction.rels !== false && (st.relationships || []).length;
+    const relBlock = (st?.direction?.npcs && st.direction.rels !== false) ? nnbRelInjection(st) : '';
+    const showRels = !!relBlock;
     const showArcs = st?.direction?.arcs && (st.arcs.length || st.evolved.length);
     const linesBlock = st?.direction?.lines?.trim() ? `[Story lines the player wants to see: ${st.direction.lines.trim()}. From time to time let them surface: these characters appear, their relationships develop, people talk about them. Naturally, not in every scene.]` : '';
     // Память ведёт Memory Books (или другое расширение) — летопись и хронику блокнота в ролевую не шлём, чтобы не дублировать
@@ -3265,7 +3341,7 @@ ${st.storySummary.trim()}]`
             const sleepingBlock = formatNpcs(st.npcs, false, st, 'sleeping');
             if (sleepingBlock) staticBlocks.push(sleepingBlock);
         }
-        if (showRels) staticBlocks.push(REL_INJECT_HEADER + '\n' + formatRelationships(st));
+        if (showRels) staticBlocks.push(relBlock);
         if (showArcs) staticBlocks.push(ARC_INJECT_HEADER + '\n' + formatArcs(st, false, true));
         if (showIntrigues) staticBlocks.push(INTRIGUE_INJECT_HEADER + '\n' + formatIntrigues(st.intrigues));
 
@@ -3314,7 +3390,7 @@ ${st.storySummary.trim()}]`
         if (wardBlock) blocks.push(wardBlock);
         if (linesBlock) blocks.push(linesBlock);
         if (showNpcs) blocks.push(NPC_INJECT_HEADER + '\n' + formatNpcs(st.npcs, false, st));
-        if (showRels) blocks.push(REL_INJECT_HEADER + '\n' + formatRelationships(st));
+        if (showRels) blocks.push(relBlock);
         if (showArcs) blocks.push(ARC_INJECT_HEADER + '\n' + formatArcs(st));
         if (showNotes) blocks.push(fillTemplate(s.injectPrompt, st.notes));
         if (dripLine) blocks.push(dripLine);
@@ -4013,6 +4089,8 @@ function parseAndApply(raw, st = store()) {
     res.npcUpd = 0;
     res.relNew = 0;
     res.relUpd = 0;
+    res.relOpen = 0;
+    res.relSettled = 0;
     const arcsOn = !!st.direction?.arcs;
     const need = Math.max(1, Number(s.minStimuli) || 2);
     Object.assign(res, { arcNew: 0, stimuli: 0, shifts: 0, evolved: 0, regress: 0 });
@@ -4025,7 +4103,7 @@ function parseAndApply(raw, st = store()) {
 
     if (!text || /^NONE[.!]?$/i.test(text)) return res;
 
-    const CMD_START_RE = /^(?:TIME|DATE|PLACE|EVENT|LOCAL|HOLIDAY|BDAY|TASK(?:_?DONE)?|RESULT|MEDAL|TRACE|STORY|SECRET|DIARY|OUTCOME|DROP_?ITEM|ITEM|MAP|HERE|OUTFIT_?DONE|OUTFIT|ADD|ARC|STIMULUS|SHIFT|REGRESS|DROP|NPCFACT|NPCSTATE|NPC|KEYS|PROFILE|SCALE|RELSCALE|REL|DONE_?TOPIC|TOPIC|NEIGHBOR|DREAM|INTRIGUE|CLUE|SOLVED|DONE|SEASON|FLAVOR|CLOSET|PERF_?ITEM|ACC_?ITEM|TREND|COUNTER|FAMILY_?USER|FAMILY_?CHAR|SOCIAL_?CIRCLE|HOME_?ROOM|APPEARANCE|LOOK|EN|EFFECT|ACCENT|CAST|SCENE|CHAR\d+|CONTINUITY|SETUP|READY|BRIDGE|PLAN(?:_?CANCEL|_?MOVE)?|NONE)(?:\b|[\s\[:：—–-])/i;
+    const CMD_START_RE = /^(?:TIME|DATE|PLACE|EVENT|LOCAL|HOLIDAY|BDAY|TASK(?:_?DONE)?|RESULT|MEDAL|TRACE|STORY|SECRET|DIARY|OUTCOME|DROP_?ITEM|ITEM|MAP|HERE|OUTFIT_?DONE|OUTFIT|ADD|ARC|STIMULUS|SHIFT|REGRESS|DROP|NPCFACT|NPCSTATE|NPC|KEYS|PROFILE|SCALE|RELSCALE|REL|UNSETTLED|SETTLED|DONE_?TOPIC|TOPIC|NEIGHBOR|DREAM|INTRIGUE|CLUE|SOLVED|DONE|SEASON|FLAVOR|CLOSET|PERF_?ITEM|ACC_?ITEM|TREND|COUNTER|FAMILY_?USER|FAMILY_?CHAR|SOCIAL_?CIRCLE|HOME_?ROOM|APPEARANCE|LOOK|EN|EFFECT|ACCENT|CAST|SCENE|CHAR\d+|CONTINUITY|SETUP|READY|BRIDGE|PLAN(?:_?CANCEL|_?MOVE)?|NONE)(?:\b|[\s\[:：—–-])/i;
     const mergedLines = [];
     for (const rawLine of text.split(/\r?\n/)) {
         const cleaned = bracketTag(rawLine.trim().replace(/^[-*•>\s]+/, '').replace(/^`+|`+$/g, '')).trim();
@@ -4376,13 +4454,11 @@ function parseAndApply(raw, st = store()) {
             continue;
         }
 
-        m = line.match(/^REL(?=[\s\[:：])\s*[:：]?\s*\[?([^\[:：—–\n]+?)\s*(↔|<->|->|→|—|–|\+)\s*([^\]:：—–\n]+?)\]?\s*[:：—–-]\s*(.+)$/i);
+        m = nnbParsePairLine(line, 'REL');
         if (m) {
             if (npcsOn && st.direction.rels !== false) {
-                const a = m[1].trim();
-                const arrow = (m[2] === '->' || m[2] === '→') ? '→' : '↔';
-                const b = m[3].trim();
-                const rest = m[4].trim().replace(/\]$/, '');
+                const { a, arrow, b } = m;
+                const rest = m.rest.replace(/\]$/, '');
                 let type = '', desc = rest;
                 if (rest.includes('|')) {
                     const parts = rest.split('|');
@@ -4393,18 +4469,46 @@ function parseAndApply(raw, st = store()) {
                     if (tm) { type = tm[1].trim(); desc = tm[2].trim(); }
                 }
                 if (!st.relationships) st.relationships = [];
-                let rel = findRel(st, a, b);
+                const rel = findRel(st, a, b);
                 if (rel) {
                     if (!rel.locked) {
                         if (type) rel.type = type;
                         rel.desc = desc;
                         rel.arrow = arrow;
+                        rel.v = 2;
                         res.relUpd++;
                     }
                 } else if (st.relationships.length < 30) {
-                    st.relationships.push({ id: st.nextRelId++, a, b, arrow, type: type || 'связь', desc, locked: false, at: len });
+                    st.relationships.push({ id: st.nextRelId++, a, b, arrow, type: type || 'связь', desc, locked: false, at: len, v: 2 });
                     res.relNew++;
                 }
+            }
+            continue;
+        }
+
+        if (/^UNSETTLED(?![a-z])/i.test(line)) {
+            if (npcsOn && st.direction.rels !== false) {
+                if (!st.relationships) st.relationships = [];
+                const byId = line.match(/^UNSETTLED\s*[:：]?\s*\[?#?\s*R\s*(\d+)(?:\.\d+)?\]?\s*[:：—–-]?\s*(.+)$/i);
+                const pair = byId ? null : nnbParsePairLine(line, 'UNSETTLED');
+                let rel = byId ? st.relationships.find(r => r.id === Number(byId[1])) : (pair ? (findRel(st, pair.a, pair.b) || findRel(st, pair.b, pair.a)) : null);
+                if (!rel && pair && st.relationships.length < 30) {
+                    rel = { id: st.nextRelId++, a: pair.a, b: pair.b, arrow: pair.arrow, type: '', desc: '', locked: false, at: len, v: 2 };
+                    if (nnbAddUnsettled(st, rel, pair.rest, len)) { st.relationships.push(rel); res.relOpen++; }
+                } else if (rel) {
+                    if (nnbAddUnsettled(st, rel, byId ? byId[2] : pair.rest, len)) res.relOpen++;
+                } else console.log('[npc_notebook] unsettled line not understood:', line);
+            }
+            continue;
+        }
+
+        if (/^SETTLED(?![a-z])/i.test(line)) {
+            if (npcsOn && st.direction.rels !== false) {
+                const sm = line.match(/^SETTLED\s*[:：]?\s*\[?#?\s*R\s*(\d+)\s*\.\s*(\d+)\]?\s*[:：—–-]?\s*(.*)$/i);
+                const rel = sm ? (st.relationships || []).find(r => r.id === Number(sm[1])) : null;
+                // без объяснения, как именно решилось, нерешённое остаётся: иначе всё «мирится» само собой
+                if (rel && sm[3].trim().length >= 8 && nnbSettle(rel, sm[2], sm[3], len)) res.relSettled++;
+                else console.log('[npc_notebook] settled line skipped:', line);
             }
             continue;
         }
@@ -4413,7 +4517,8 @@ function parseAndApply(raw, st = store()) {
         if (m) {
             if (st.relationships && st.direction.rels !== false) {
                 const id = Number(m[1]);
-                st.relationships = st.relationships.filter(r => r.id !== id);
+                // записанное руками и связи с нерешённым сами не исчезают
+                st.relationships = st.relationships.filter(r => r.id !== id || r.locked || nnbRelOpen(r).length);
             }
             continue;
         }
@@ -4567,6 +4672,8 @@ function report(res, manual, raw) {
     if (res.npcUpd) parts.push(`обновлено NPC: ${res.npcUpd}`);
     if (res.relNew) parts.push(`новых связей: ${res.relNew}`);
     if (res.relUpd) parts.push(`обновлено связей: ${res.relUpd}`);
+    if (res.relOpen) parts.push(`осталось нерешённым: ${res.relOpen}`);
+    if (res.relSettled) parts.push(`разрешилось: ${res.relSettled}`);
     if (res.arcNew) parts.push(`новых арок: ${res.arcNew}`);
     if (res.stimuli) parts.push(`стимулов: ${res.stimuli}`);
     if (res.shifts) parts.push(`🌱 сдвигов характера: ${res.shifts}`);
@@ -18869,7 +18976,7 @@ function buildStrictPersonalContextForDiary(n, st, useDate = '') {
 
     const relHits = (st?.relationships || [])
         .filter(r => matchesCharacterName(r.a, n.name) || matchesCharacterName(r.b, n.name))
-        .map(r => `${r.a} ${r.arrow || '↔'} ${r.b}${r.type ? ` [${r.type}]` : ''}: ${r.desc}`)
+        .map(r => nnbRelLine(r))
         .join('; ');
 
     const presenceNote = wasInRecentScene
@@ -20609,7 +20716,7 @@ Rules:
 - These records grew by appending, so the same fact is often restated in different words — state each fact once. When an older line is contradicted by a newer one (e.g. «just colleagues» → later a couple), keep only the newer state.
 - Drop filler, narration, metaphors, emotional commentary and generic phrases that carry no fact.
 - Dense note style: short clauses separated by semicolons are fine; full literary sentences are not needed.
-- ГЕРОЙ records: keep who the character is, looks, personality, background, abilities, habits and the CURRENT state of their relationships. Past plot episodes (dated retellings of what happened) shrink to their lasting result in one short clause — the chronicle keeps the episodes. Drop clothing and outfit descriptions entirely — outfits are kept in the wardrobe.
+- ГЕРОЙ records: keep who the character is, looks, personality, background, abilities, habits and the CURRENT state of their relationships as facts (lies, hurts, promises and unresolved conflicts stay). Past plot episodes (dated retellings of what happened) shrink to their lasting result in one short clause — the chronicle keeps the episodes. Drop clothing and outfit descriptions entirely — outfits are kept in the wardrobe.
 - ХРОНИКА records are the entries of one story day: merge entries that describe the same scene into one, keep distinct scenes as separate short sentences.
 - For ЛЕТОПИСЬ keep chronological order and every event that still matters; merge minor steps of one episode into one line.
 - Russian, third person. Add nothing that isn't in the record.
@@ -21242,7 +21349,7 @@ function collectHeroHistoryDigest(n, st) {
         .join('\n');
     const relHits = (st?.relationships || [])
         .filter(r => matchesCharacterName(r.a, n.name) || matchesCharacterName(r.b, n.name))
-        .map(r => `• ${r.a} ${r.arrow || '↔'} ${r.b}${r.type ? ` [${r.type}]` : ''}: ${r.desc}`)
+        .map(r => `• ${nnbRelLine(r)}`)
         .join('\n');
     const arcHits = [
         ...(st?.arcs || []).filter(a => matchesCharacterName(a.who, n.name)).map(a => `• Арка: ${a.text}${a.current ? ` (${a.current})` : ''}`),
@@ -21291,7 +21398,7 @@ async function syncHeroFromChat(n, cardMode = 'auto') {
             const needFullRebuild = cardMode === 'rebuild' || !curCard || curCard.length < 60;
 
             const cardInstruction = needFullRebuild
-                ? `NPC [${n.name}]: a full, detailed dossier of the character in 8–16 sentences in Russian (do NOT compress it to 2–4 sentences! Write it all on one line after the colon, separating paragraphs with « // »: 1) who they are, age, profession/status, detailed looks and manner; 2) personality, habits, past and biography, including ALL facts the player gave; 3) key shared events with ${names.user} during the roleplay and their current attitude to her)`
+                ? `NPC [${n.name}]: a full, detailed dossier of the character in 8–16 sentences in Russian (do NOT compress it to 2–4 sentences! Write it all on one line after the colon, separating paragraphs with « // »: 1) who they are, age, profession/status, detailed looks and manner; 2) personality, habits, past and biography, including ALL facts the player gave; 3) key shared events with ${names.user} during the roleplay, the unpleasant ones and what is still unresolved included; events, not verdicts about feelings)`
                 : `NPCFACT [${n.name}]: a detailed addition to the existing description in Russian (3–10 sentences on one line, paragraphs separated by « // ») — write out ALL important facts of biography, looks, personality and significant events from the roleplay/summary that are NOT YET in the current description (don't repeat old facts and don't record one-off everyday trivia; if absolutely everything important is already recorded — write «нет»)`;
 
             const prompt = `${SELF_CONTAINED_PROMPT_MARKER}
@@ -21840,6 +21947,7 @@ async function openNpcCardPopup(n) {
             return wrap;
         };
 
+        scalesBox.append('<div class="nnb-npc-status" style="opacity:0.7; font-size:0.82em; margin-bottom:4px;">Шкалы видишь ты и режиссёр. В ролевую они не уходят: что герой чувствует, решает её модель.</div>');
         scalesBox.append(buildSliderRow('Дружба и доверие (-100…+100)', -100, 100, () => n.friendship, v => { n.friendship = v; }, friendshipTierLabel, '#56b881'));
 
         if (isRom) {
@@ -22032,6 +22140,34 @@ async function openNpcCardPopup(n) {
                 });
                 rLine.append(delR);
                 relBox.append(rLine);
+                if (nnbRelIsOldVerdict(r, st)) relBox.append('<div class="nnb-npc-status" style="opacity:0.7; font-size:0.82em;">Старая запись: в ролевую не уходит, при следующем размышлении Блокнот перепишет её фактами.</div>');
+                nnbRelOpen(r).forEach(o => {
+                    const oLine = $('<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:3px 0 3px 14px; font-size:0.86em;"></div>');
+                    oLine.append($('<span></span>').text(`Не решено: ${o.text}`));
+                    const btns = $('<span style="display:flex; gap:10px; flex-shrink:0;"></span>');
+                    btns.append($('<i class="fa-solid fa-check" style="cursor:pointer; opacity:0.65;" title="Решилось"></i>').on('click', async () => {
+                        const how = await askText('Как это решилось?', '');
+                        if (how === null) return;
+                        nnbSettle(r, o.id, how.trim() || 'решено', ctx().chat.length);
+                        await commit();
+                        renderModalContent();
+                    }));
+                    btns.append($('<i class="fa-solid fa-trash" style="cursor:pointer; opacity:0.65;" title="Удалить"></i>').on('click', async () => {
+                        r.open = nnbRelOpen(r).filter(x => x !== o);
+                        await commit();
+                        renderModalContent();
+                    }));
+                    oLine.append(btns);
+                    relBox.append(oLine);
+                });
+                const addOpen = $('<div style="cursor:pointer; opacity:0.65; font-size:0.82em; padding:2px 0 4px 14px;">+ добавить нерешённое</div>').on('click', async () => {
+                    const txt = await askText(`Что осталось нерешённым: ${r.a} и ${r.b}?`, '');
+                    if (!txt || !txt.trim()) return;
+                    if (!nnbAddUnsettled(st, r, txt, ctx().chat.length)) return toastr.info('Такое уже записано, или список полон', 'Блокнот рассказчика');
+                    await commit();
+                    renderModalContent();
+                });
+                relBox.append(addOpen);
             });
         }
         const addRelHere = $('<div class="menu_button" style="margin-top:6px; padding:4px 10px; font-size:0.84em; display:inline-flex; width:auto;"><i class="fa-solid fa-plus"></i> Добавить связь для ' + escapeHtml(n.name) + '</div>').on('click', async () => {
@@ -22039,7 +22175,7 @@ async function openNpcCardPopup(n) {
             if (!other || !other.trim()) return;
             const tp = await askText('Тип связи (дружба, роман, соперничество, коллеги, родство)', 'дружба');
             if (tp === null) return;
-            const ds = await askText('Кратко: суть их отношений');
+            const ds = await askText('Что между ними произошло или важно знать (факты)');
             if (ds === null) return;
             st.relationships.push({ id: st.nextRelId++, a: n.name, b: other.trim(), arrow: '↔', type: tp.trim(), desc: ds.trim(), locked: true, at: ctx().chat.length });
             await commit();
@@ -22431,7 +22567,7 @@ ${lastPostFull}` : ''}
 Write a detailed chronicle in Russian in 4 extensive sections with exactly these Russian headings (list concrete scenes, dialogues, deeds, gifts, arguments, reconciliations and important details without gaps):
 1. ЗАВЯЗКА И ПРЕДЫДУЩИЕ ДНИ ИСТОРИИ: how it all began and what key events, trips, meetings and turns happened on the previous days of the roleplay.
 2. ПОДРОБНАЯ ХРОНИКА ПОСЛЕДНЕГО / СЕГОДНЯШНЕГО ДНЯ (${curDateStr}): describe in detail, step by step, ALL scenes, conversations, events and actions of the last in-game day (posts ${total - recentCount + 1}–${total}).
-3. ОТНОШЕНИЯ ГЕРОЕВ И КАНОНИЧНЫЕ ДЕТАЛИ: what is now between ${names.user}, ${names.char} and each important NPC, what shared secrets, agreements, gifts and habits there are.
+3. ОТНОШЕНИЯ ГЕРОЕВ И КАНОНИЧНЫЕ ДЕТАЛИ: what is now between ${names.user}, ${names.char} and each important NPC, what shared secrets, agreements, gifts and habits there are, and what is still unresolved between them (hurts, lies, promises, unfinished conversations): keep it as it is, don't smooth it over.
 4. ТОЧКА ОСТАНОВКИ (ПРЯМО СЕЙЧАС): the exact date (${curDateStr}), location, setting, what the characters are wearing and at exactly which line or action the very last scene stopped.]`;
 
     startBackgroundGenerationKeepAlive();
@@ -22876,7 +23012,8 @@ function renderNpcs(st) {
         const relStr = rels.map(r => {
             const other = matchesCharacterName(r.a, n.name) ? r.b : r.a;
             const arr = r.arrow === '→' ? (matchesCharacterName(r.a, n.name) ? '→' : '←') : '↔';
-            return `${arr} ${other}${r.type ? ` (${r.type})` : ''}`;
+            const openN = nnbRelOpen(r).length;
+            return `${arr} ${other}${r.type ? ` (${r.type})` : ''}${openN ? `, не решено: ${openN}` : ''}`;
         }).join(' · ');
 
         const statusAndRels = [
