@@ -18,12 +18,13 @@ const coreOf = s => { let c = null; for (const w of String(s).toLowerCase().spli
 const cleanTag = t => t.replace(/-?\d+(\.\d+)?::/g, '').replace(/::/g, '').replace(/[{}\[\]()]/g, '').trim();
 const tagsOf = s => String(s || '').split(',').map(cleanTag).filter(Boolean);
 const SKIP_HAIR = /\b(wig|dyed|highlights?|streaks?|tips|inner|gradient|ribbon|ornament|band|clip|tie|pin|bow)\b/i;
+const HAIR_OBJECT = /\b(comb|flowers?|hairpin|pins?|clips?|leaf|leaves|twigs?|feathers?|beads?|stuck in|in (her|his|their) hair|tangled in)\b/i; // «silver comb stuck in reed hair» — цвет у предмета, не у волос
 function colorsIn(text) {
     const hair = [], eyes = [], warn = [];
     for (const t of tagsOf(text)) {
         const l = t.toLowerCase();
         let m = l.match(/^(.*\S)\s+hair$/);
-        if (m) { const c = coreOf(m[1]); if (c) { if (SKIP_HAIR.test(l)) warn.push(t); else hair.push({ c, t }); } continue; }
+        if (m) { if (HAIR_OBJECT.test(m[1])) continue; const c = coreOf(m[1]); if (c) { if (SKIP_HAIR.test(l)) warn.push(t); else hair.push({ c, t }); } continue; }
         m = l.match(/^(.*\S)\s+eyes$/);
         if (m) { const c = coreOf(m[1]); if (c) eyes.push({ c, t }); continue; }
         m = l.match(/^(.*\S)\s+bangs$/);

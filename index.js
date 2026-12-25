@@ -3696,10 +3696,17 @@ function stripBloatHtmlForPrompt(text) {
 
 // Фоновые задачи Блокнота (промпты картинок, размышление, летопись…) не требуют долгих раздумий модели,
 // а «мысли» оплачиваются как ответ. Перед отправкой своего запроса ставим уровень размышлений из настроек.
+// Некоторые модели и прокси параметр размышлений не принимают и отвечают «Bad Request»: тогда повторяем без него
+// и до перезагрузки страницы для этого подключения больше не ставим
+let nnbReasoningLowered = ''; // подключение, которому в последнем своём запросе понизили размышления
+const nnbReasoningRejected = new Set();
 function nnbLowerOwnReasoning(data) {
     if (!ownRequest || nnbKeepReasoning || !data || typeof data !== 'object') return;
     const lvl = String(settings().bgReasoning ?? 'low');
     if (!lvl || lvl === 'preset') return;
+    const conn = [data.chat_completion_source, data.custom_url || data.reverse_proxy || '', data.model].join('|');
+    if (nnbReasoningRejected.has(conn)) return;
+    nnbReasoningLowered = conn;
     data.reasoning_effort = lvl; // Google AI Studio, OpenRouter, Claude и т. п. читают это поле сами
     // «Пользовательское» подключение (OpenAI-совместимый прокси): Таверна передаёт reasoning_effort только моделям OpenAI,
     // поэтому дописываем его в «Include Body Parameters» этого запроса (настройки подключения не меняются)
@@ -3936,10 +3943,24 @@ function nnbReplyLimit() {
     return nnbReplyLimitCap ? Math.min(lim, nnbReplyLimitCap) : lim;
 }
 // При ошибке лимита (429) ждём и пробуем ещё раз
+async function nnbGenerateReasoningSafe(prompt, maxTokens) {
+    nnbReasoningLowered = '';
+    try { return await quietGenerateOnce(prompt, maxTokens); }
+    catch (err) {
+        const conn = nnbReasoningLowered;
+        const msg = String(err?.message || err);
+        if (!conn || nnbIsStopError(err) || nnbStopActive() || !/bad request|unprocessable|invalid|unsupported|not support|unknown (?:field|param)|reasoning|thinking|\b4(?:00|22)\b/i.test(msg)
+            || /max_tokens|max_completion_tokens|maxOutputTokens|token limit/i.test(msg)) throw err;
+        console.warn('[npc_notebook] request failed with lowered reasoning, retrying without it:', msg);
+        nnbReasoningRejected.add(conn);
+        try { return await quietGenerateOnce(prompt, maxTokens); }
+        catch (e2) { nnbReasoningRejected.delete(conn); throw e2; } // дело не в параметре
+    }
+}
 async function quietGenerateRetry(prompt, maxTokens = 0) {
     maxTokens = Number(maxTokens) > 0 ? Number(maxTokens) : nnbReplyLimit();
     try {
-        const res = await quietGenerateOnce(prompt, maxTokens);
+        const res = await nnbGenerateReasoningSafe(prompt, maxTokens);
         // Пустой ответ при живом подключении — почти всегда модель с размышлениями (GLM, DeepSeek R1 и т.п.)
         // потратила весь лимит длины на размышление. Повторяем один раз с большим лимитом.
         const bigger = Math.min(Math.max(8192, nnbReplyLimit()), 65536);
@@ -4659,6 +4680,8 @@ async function think(manual = false) {
     const chatIdAtStart = ctx().chatId;
     try { nnbSyncFromHeaders(st); } catch (e) { /* ignore */ }
     let thinkStopped = false;
+    let thinkFailed = '';
+    let answered = false; // ответ разобран: сбой в довесках (режиссёр, праздники) не повод обдумывать те же сообщения заново
     busy = true;
     let afterBusy = null;
     setStatus('Модель листает блокнот…');
@@ -4709,7 +4732,9 @@ Next planned scene #${chk.id}: «${chk.text}»${chk.needs ? ` (needs: ${chk.need
         const raw = await quietGenerate(fillTemplate(tpl, notesInThink ? st.notes : [], buildDirection(st), buildIntrigueSection(st), buildNpcSection(st), buildArcSection(st), buildTimeSectionFull(st), [buildWardrobeSection(st), buildMapSection(st)].filter(Boolean).join('\n')));
         if (ctx().chatId !== chatIdAtStart) return; // чат сменили, пока модель думала
         st.lastRaw = String(raw ?? '');
+        if (!st.lastRaw.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi, '').trim()) thinkFailed = 'модель вернула пустой ответ';
         const res = parseAndApply(raw);
+        answered = true;
         try { nnbPlansTick(st); } catch (e) { /* ignore */ }
         if (res.plans?.length && settings().showToasts !== false) toastr.info(res.plans.map(p => `${nnbPlanWhen(st, p)} — ${p.text}`).join('<br>'), '📅 В календарь событий', { escapeHtml: false });
         if (st.direction?.notes === 'director') {
@@ -4752,11 +4777,21 @@ Next planned scene #${chk.id}: «${chk.text}»${chk.needs ? ` (needs: ${chk.need
         }
     } catch (err) {
         console.error('[npc_notebook]', err);
-        if (!nnbIsStopError(err)) toastr.error(String(err?.message || err), 'Блокнот рассказчика: ошибка');
-        else thinkStopped = true;
+        if (!nnbIsStopError(err)) {
+            toastr.error(String(err?.message || err), 'Блокнот рассказчика: ошибка');
+            if (!answered) thinkFailed = String(err?.message || err) || 'ошибка модели';
+        } else thinkStopped = true;
     } finally {
         if (ctx().chatId === chatIdAtStart) {
-            if (!thinkStopped) st.lastThinkAt = ctx().chat.length; // остановили вручную — эти сообщения обдумаем в следующий раз
+            // Модель не ответила — эти сообщения не обдуманы. Раньше они всё равно засчитывались, и новый чат после одного сбоя
+            // оставался пустым ещё 12 сообщений (25.12). Теперь повторяем через 2, 4, 6… сообщений и пишем причину в строке состояния
+            if (thinkFailed) {
+                const fails = Math.min(6, (Number(st.thinkFail?.n) || 0) + 1);
+                st.thinkFail = { n: fails, why: thinkFailed.slice(0, 160), retryAt: ctx().chat.length + fails * 2 };
+            } else if (!thinkStopped) { // остановили вручную — эти сообщения обдумаем в следующий раз
+                st.lastThinkAt = ctx().chat.length;
+                delete st.thinkFail;
+            }
             try { await ctx().saveMetadata(); } catch (e) { console.warn('[npc_notebook] saveMetadata', e); }
         }
         busy = false;
@@ -5541,7 +5576,7 @@ function lookThumb(item, width = '88px', height = '126px') {
 function nnbOutfitStyleRules(who, playerRequest = '') {
     const req = String(playerRequest || '').trim();
     return `STYLE RULES for every outfit of ${who}${req ? ` (the player's request «${req}» wins over "job, money and age" and "put-together"; personality and taste still shape every look)` : ''}:
-— Dress ${who} like a stylist of a good visual novel: each look is a deliberate, put-together outfit, not a random set of clothes. Not generic — something ${who} would really own and love.
+— Dress ${who} like a stylist of a good visual novel: each look is a deliberate, put-together outfit, not a random set of clothes. Not generic — something ${who} would really ${req ? 'pick for this request' : 'own and love'}.
 — Fit ${who}'s personality, taste, job, money and age; the genre sets the mood, never the quality — no shapeless, faded, sloppy or frumpy clothes unless the text explicitly asks for it.
 — A coherent palette of 2–3 colours; at least one interesting piece (a cut, a fabric — silk, knit, leather, tweed, lace, denim — a print or a layering); fitted silhouettes; shoes that match; one statement detail (jewellery, a bag, a belt, a hair accessory).
 — Even home, sleep and bad-weather looks are cute and well put together.
@@ -5569,14 +5604,18 @@ function wardrobePrompt(st, occasion, exclude = []) {
 
     const lines = [
         '[OOC: Roleplay paused. You are NOT writing a character reply now. You are the author\'s assistant picking an outfit, like in a visual novel. Write all names and descriptions in Russian (EN lines in English).',
-        `${names.user} is going to: ${occasion || 'the next scene where the outfit matters (work out from the chat where exactly)'}.`,
+        occasion
+            ? `PLAYER'S REQUEST (the main requirement; ${names.user}'s job, age, money and everyday taste must not stop it): «${occasion}».
+It may be an occasion, a place, a holiday, a style, a costume or a garment. If it is a costume holiday or a themed party (Halloween, carnival, masquerade, cosplay), ALL 5 looks are real costumes: each has its own clear image named in the title, and the costume's garments, headwear, props and make-up are written in the LOOK description AND in the EN tags. Ordinary clothes in seasonal colours are not a costume. If it names a style or a garment, all 5 looks must clearly be exactly that. For an ordinary occasion or place simply dress her for it.
+Which costume or version she picks comes from ${names.user}'s own personality and taste.`
+            : `${names.user} is going to: the next scene where the outfit matters (work out from the chat where exactly; if it is a costume holiday or a themed party, all 5 looks are real costumes for it).`,
         when ? `When and where: ${when}.` : '',
         personaContextLine ? `IMPORTANT — EXACT LOOKS OF ${names.user} (strictly keep her hair colour and length, eye colour, height and build!): ${personaContextLine}` : '',
         favs.length ? `Key favourites in the story: ${favs.join(', ')}.` : '',
         buildDirection(st),
         avoid.length ? `Don't repeat these looks: ${avoid.slice(0, 18).join(', ')}.` : '',
-        `Suggest 5 different looks for ${names.user}: from calm and cosy to bold and striking. Take into account the looks, personality and taste of ${names.user} (from the Persona profile), the weather, season, occasion and who will be there.`,
-        nnbOutfitStyleRules(names.user),
+        `Suggest 5 different ${occasion ? 'takes on the request' : 'looks'} for ${names.user}: from ${occasion ? 'soft' : 'calm and cosy'} to bold and striking. Take into account the looks, personality and taste of ${names.user} (from the Persona profile), the weather, season, occasion and who will be there.`,
+        nnbOutfitStyleRules(names.user, occasion),
         (Array.isArray(st.trends) && st.trends.length)
             ? `🔥 FASHION AND SEASON TRENDS: trending in the city now: ${st.trends.map(tr => `«${tr.title}» [${tr.category}] (${tr.desc})`).join('; ')}. Make sure that 1–2 of the suggested outfits (LOOK) play on or include the current season trends (mention in the description that it is a season trend, and write in EFFECT the characters' lively reaction depending on their taste and personality)!`
             : '',
@@ -5589,11 +5628,11 @@ function wardrobePrompt(st, occasion, exclude = []) {
         lines.push('First, in one line, describe the heroine\'s exact looks for the artist in English (Danbooru tags for NovelAI):');
         lines.push(`APPEARANCE: the exact looks of ${names.user} from the Persona profile in English — exact hair colour and length (hair color, hair length, hairstyle), exact eye colour (eye color), height, body type and build (body type, figure, breast size, waist, hips), skin tone and notable features (do NOT invent another hair or eye colour!)`);
         lines.push('Then three lines per look, no explanations:');
-        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle — 1–2 sentences');
-        lines.push('EN: the same outfit in English tags: every garment with its colour and fabric, shoes, accessory and hairstyle (NO facial expression tags, NO blush/shy/embarrassed)');
+        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle (a costume: also headwear, props, make-up) — 1–2 sentences');
+        lines.push('EN: the same outfit in English tags: every garment with its colour and fabric, shoes, accessory and hairstyle; for a costume also headwear, props and make-up (NO facial expression tags, NO blush/shy/embarrassed)');
     } else {
         lines.push('Format — two lines per look, no explanations:');
-        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle — 1–2 sentences');
+        lines.push('LOOK: name of the look | every garment with colour and fabric, shoes, accessory, hairstyle (a costume: also headwear, props, make-up) — 1–2 sentences');
     }
     lines.push('EFFECT: Name (+): how they will react; Name (−): how they will react');
     return lines.filter(Boolean).join('\n') + ']';
@@ -7922,6 +7961,8 @@ function getHeroNameStems(nameStr) {
         if (t.length === 3 && /[аяеиоуыэю]$/.test(t)) {
             stems.add(t.slice(0, 2) + '__vowel3');
         }
+        // «Юль», «Кай»: в косвенных падежах последняя буква меняется (на Юле, с Юлем, Каю) — раньше такие формы не узнавались (25.12)
+        if (t.length === 3 && /[ьй]$/.test(t)) stems.add(t.slice(0, 2) + '__soft3');
         if (t.length >= 4) stems.add(t.slice(0, t.length - 1));
         if (t.length >= 5) stems.add(t.slice(0, t.length - 2));
     }
@@ -7938,6 +7979,7 @@ function isNameMentionedInText(nameStr, textStr) {
             const reV = new RegExp(`(?:^|[^а-яa-z0-9])${base2}(?:[аяиеуюы]|ей|ой|ин(?:[аоыуе]|ого|ому|ым|ой)?)(?=$|[^а-яa-z0-9])`, 'i');
             return reV.test(low);
         }
+        if (st.endsWith('__soft3')) return new RegExp(`(?:^|[^а-яa-z0-9])${st.slice(0, -7)}(?:[ьйяюеи]|ем|ей)(?=$|[^а-яa-z0-9])`, 'i').test(low);
         const esc = st.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         const suffix = st.length <= 3 ? '(?:[ауеюиы]|ом|ем|ой|ей|ям)?' : '[а-яa-z]{0,3}';
         const re = new RegExp(`(?:^|[^а-яa-z0-9])${esc}${suffix}(?=$|[^а-яa-z0-9])`, 'i');
@@ -8106,7 +8148,7 @@ function inferSpeakerFromPostContext(postText, quoteText, cast = [], st = null, 
         for (const cName of matchedInPara) {
             for (const stStem of getHeroNameStems(cName)) {
                 if (stStem.endsWith('__vowel3')) continue;
-                const esc = stStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const esc = stStem.endsWith('__soft3') ? `${stStem.slice(0, -7)}(?:[ьйяюеи]|ем|ей)(?![а-я])` : stStem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 const reG = new RegExp(`(?:^|[^а-яa-z0-9])(${esc})`, 'gi');
                 let mPos;
                 while ((mPos = reG.exec(normPara)) !== null) {
@@ -8304,7 +8346,98 @@ function nnbPostClothes(postText, names, st) {
             const cand = (names || []).filter(n => nnbGenderOfName(n, st) === poss && isNameMentionedInText(n, para));
             owner = cand.length === 1 ? cand[0] : '';
         }
-        out.push({ hero: owner, cat: c.cat, en: c.en, color, mat, remove, inSpeech, ru: words[i].w });
+        out.push({ hero: owner, cat: c.cat, en: c.en, color, mat, remove, inSpeech, ru: words[i].w, at: words[i].s });
+    }
+    return out;
+}
+// Рисунок на вещи: «толстовка со скелетом», «футболка с черепом», «клетчатая рубашка»
+const NNB_RU_CLOTH_PRINT = [
+    ['скелет', 'skeleton print'], ['ребр', 'skeleton print'], ['череп', 'skull print'], ['тыкв', 'pumpkin print'], ['летуч', 'bat print'], ['паутин', 'spider web print'], ['паук', 'spider print'],
+    ['сердеч', 'heart print'], ['сердц', 'heart print'], ['звезд', 'star print'], ['кот', 'cat print'], ['кошк', 'cat print'], ['цветоч', 'floral print'], ['клетчат', 'plaid'], ['клетк', 'plaid'], ['полосат', 'striped'], ['полоск', 'striped'], ['горош', 'polka dot'],
+];
+// Что на герое надето по тексту поста: { 'юль': [{ cat, en, color, mat, print }] }. Только явное: «на Юле толстовка», «в толстовке», «надел толстовку», «рукава толстовки»
+function nnbPostWorn(postText, names, st) {
+    const out = {};
+    const raw = String(postText || '').replace(/\[[^\]\n]*\]/g, x => ' '.repeat(x.length));
+    const low = nnbMaskSpeech(raw).toLowerCase().replace(/ё/g, 'е');
+    const keyOf = n => String(n || '').toLowerCase().replace(/ё/g, 'е');
+    for (const it of nnbPostClothes(postText, names, st)) {
+        if (!it.en || it.remove || it.inSpeech) continue;
+        let sS = it.at; while (sS > 0 && !/[.!?…\n]/.test(low[sS - 1])) sS--;
+        let sE = it.at; while (sE < low.length && !/[.!?…\n]/.test(low[sE])) sE++;
+        const before = low.slice(sS, it.at), after = low.slice(it.at + it.ru.length, sE);
+        let hero = '';
+        let worn = false;
+        const near = before.split(/[;:]/).pop();
+        // «на Юле (была) толстовка», «на нём толстовка», «толстовка на Юле»
+        for (const m of [...near.matchAll(/(?:^|[^а-я])на\s+([а-я-]+(?:\s+[а-я-]+)?)/g)].reverse().concat([...after.split(/[,;:]/)[0].matchAll(/(?:^|[^а-я])на\s+([а-я-]+(?:\s+[а-я-]+)?)/g)])) {
+            const pron = /^(нем|ней)(?![а-я])/.exec(m[1]);
+            const g = pron ? (pron[1] === 'нем' ? 'boy' : 'girl') : '';
+            const cand = pron
+                ? (it.hero && nnbGenderOfName(it.hero, st) === g ? [it.hero] : (names || []).filter(n => nnbGenderOfName(n, st) === g && isNameMentionedInText(n, raw.slice(0, sE))))
+                : (names || []).filter(n => isNameMentionedInText(n, m[1]));
+            if (cand.length === 1) { hero = cand[0]; worn = true; break; }
+        }
+        if (!worn) {
+            hero = it.hero;
+            worn = /(?:^|[^а-я])(?:в|во)\s+(?:[а-я-]+\s+){0,3}$/.test(near) && /(?:[еио]|ах|ях)$/.test(it.ru) // «в толстовке», но не «уткнулся в толстовку»
+                || /(?:^|[^а-я])(?:надел|надева|натянул|натягива|накинул|одет|наряжен|носит|облачен)[а-я]*\s+(?:[а-я-]+\s+){0,4}$/.test(near)
+                || /(?:^|[^а-я])(?:рукав|капюшон|подол|ворот|карман|молни)[а-я]*\s+(?:[а-я-]+\s+){0,2}$/.test(near);
+            // «на нём/ней», чья вещь — неясно; «в её рубашке» разбирает память «на один пост»
+            if (/(?:^|[^а-я])(?:ее|его|чуж[а-я]+)\s+(?:[а-я-]+\s+){0,2}$/.test(near)) worn = false;
+        }
+        if (!worn || !hero || nnbIsHeroineName(hero)) continue;
+        const around = `${(before.match(/(?:[а-я-]+\s+){0,3}$/) || [''])[0]} ${after.split(/[,;:]/)[0].split(/\s+/).slice(0, 7).join(' ')}`;
+        const pr = NNB_RU_CLOTH_PRINT.find(([st0]) => new RegExp(`(?:^|[^а-я])${st0}`).test(around) && !(st0 === 'кот' && !/(?:^|[^а-я])кот(?:ом|ами|ик[а-я]*)?(?![а-я])/.test(around)));
+        const list = out[keyOf(hero)] = out[keyOf(hero)] || [];
+        const old = list.find(x => x.en === it.en);
+        if (old) { old.color = old.color || it.color; old.mat = old.mat || it.mat; old.print = old.print || (pr ? pr[1] : ''); }
+        else list.push({ cat: it.cat, en: it.en, color: it.color, mat: it.mat, print: pr ? pr[1] : '', ru: it.ru });
+    }
+    return out;
+}
+const NNB_TORSO_RE = /\b(hoodie|sweatshirt|sweater|shirt|t-shirt|tank top|blouse|turtleneck|camisole|crop top|polo|tunic)\b/i;
+const NNB_CLOTH_COLOR_RE = /\b(white|black|grey|gray|beige|brown|red|blue|navy|green|olive|yellow|pink|purple|cream|ivory|khaki|tan|charcoal|burgundy|terracotta|orange|lavender)\b/i;
+function nnbSameCloth(a, b) { const n = x => { for (const re of Object.values(NNB_CLOTH_CATS)) { const m = String(x).match(re); if (m) return m[0].toLowerCase(); } return ''; }; return !!n(a) && n(a) === n(b); }
+function nnbAddPrint(tok, print) {
+    if (!print || String(tok).toLowerCase().includes(print.split(' ')[0])) return tok;
+    for (const re of Object.values(NNB_CLOTH_CATS)) { const m = String(tok).match(re); if (m) return `${tok.slice(0, m.index)}${print} ${tok.slice(m.index)}`; }
+    return tok;
+}
+// Одежда из памяти или карточки + то, что на герое по тексту поста: вещь из поста вытесняет вещь с того же места
+// (водолазка из карточки не остаётся под «толстовкой со скелетом»), остальное не трогаем
+function nnbOutfitWithPost(outfit, worn) {
+    let toks = nnbOutfitTokens(outfit);
+    if (!Array.isArray(worn) || !worn.length) return outfit;
+    const named = t => worn.some(w => nnbSameCloth(w.en, t));
+    for (const w of worn) {
+        const i = toks.findIndex(t => nnbSameCloth(t, w.en));
+        if (i >= 0) {
+            toks[i] = nnbAddPrint(toks[i], w.print);
+            if (w.color && !NNB_CLOTH_COLOR_RE.test(toks[i])) toks[i] = `${w.color} ${toks[i]}`;
+            continue;
+        }
+        const torso = NNB_TORSO_RE.test(w.en);
+        toks = toks.filter(t => {
+            if (named(t)) return true;
+            const cat = nnbClothCat(t);
+            if (torso) return !(NNB_TORSO_RE.test(t) || cat === 'dress');
+            if (w.cat === 'dress') return !(NNB_TORSO_RE.test(t) || cat === 'dress' || cat === 'top' || cat === 'bottom');
+            if (w.cat === 'outer') return !(cat === 'outer' && !NNB_TORSO_RE.test(t));
+            if (w.cat === 'bottom') return cat !== 'bottom' && cat !== 'dress';
+            return cat !== w.cat;
+        });
+        toks.push([w.color, w.mat, nnbAddPrint(w.mat ? w.en.replace(new RegExp(`^${w.mat}\\s+`), '') : w.en, w.print)].filter(Boolean).join(' '));
+    }
+    return toks.join(', ');
+}
+// Тот же пересчёт для готового списка «герой: одежда» (подсказка модели тегов)
+function nnbOutfitMapWithPost(st, map, postText) {
+    const worn = nnbPostWorn(postText, nnbAllHeroNames(st), st);
+    const out = { ...(map || {}) };
+    for (const k of Object.keys(out)) {
+        const w = worn[String(k).toLowerCase().replace(/ё/g, 'е')];
+        if (w && out[k]) out[k] = nnbOutfitWithPost(out[k], w);
     }
     return out;
 }
@@ -8356,9 +8489,11 @@ function nnbAllHeroNames(st) {
 }
 // Сверяем память одежды с постом: текст главнее памяти. Возвращает { cats: {герой: Set(категорий из текста)}, log: [] }
 function nnbSyncOutfitMemoryWithPost(st, postText, names) {
-    const res = { cats: {}, log: [] };
+    const res = { cats: {}, log: [], worn: {} };
     if (!st || !postText) return res;
     const items = nnbPostClothes(postText, names, st);
+    try { res.worn = nnbPostWorn(postText, names, st); } catch (e) { console.warn('[npc_notebook] post worn', e); }
+    for (const [k, w] of Object.entries(res.worn)) for (const x of w) (res.cats[k] = res.cats[k] || new Set()).add(x.cat);
     const keyOf = n => String(n || '').toLowerCase().replace(/ё/g, 'е');
     for (const it of items) if (it.hero && !it.remove && !it.inSpeech && !nnbIsHeroineName(it.hero)) (res.cats[keyOf(it.hero)] = res.cats[keyOf(it.hero)] || new Set()).add(it.cat);
     if (!st.heroOutfits || typeof st.heroOutfits !== 'object') return res;
@@ -8413,6 +8548,16 @@ function nnbSyncOutfitMemoryWithPost(st, postText, names) {
             v.en = toks.join(', ');
             changed = true;
         }
+    }
+    // 2б) пост прямо одевает героя в другую вещь («на Юле толстовка со скелетом», а в памяти водолазка) — права память текста, даже без цвета
+    for (const [k, w] of Object.entries(res.worn)) {
+        const v = st.heroOutfits[k];
+        if (!v?.en || (today && v.date && v.date !== today)) continue;
+        const next = nnbOutfitWithPost(v.en, w);
+        if (next === v.en || next === nnbOutfitTokens(v.en).join(', ')) continue;
+        res.log.push(`${v.name || k}: «${v.en}» → «${next}» (в тексте: ${w.map(x => x.ru).join(', ')})`);
+        v.en = next;
+        changed = true;
     }
     // 3) вещь без цвета — NovelAI каждый раз красит её по-новому; где цвет очевиден по материалу, ставим его
     for (const v of Object.values(st.heroOutfits)) {
@@ -9602,8 +9747,8 @@ function scenePromptRequest(st, mesId, camMode = 'third', forcedCast = null, dir
     const canonCarryLine = (comicOpts?.chapterCanonByGender && (comicOpts.chapterCanonByGender.boy || comicOpts.chapterCanonByGender.girl))
         ? `\n⚠️ CANONICAL DANBOORU TAGS OF THIS SCENE (ALWAYS write them in EVERY frame and in the CHAR slot of that character!): ${[comicOpts.chapterCanonByGender.boy ? `man: \"${comicOpts.chapterCanonByGender.boy}"` : '', comicOpts.chapterCanonByGender.girl ? `woman: \"${comicOpts.chapterCanonByGender.girl}"` : ''].filter(Boolean).join('; ')}`
         : '';
-    const outfitLockSrc = (comicOpts?.chapterOutfitLock && typeof comicOpts.chapterOutfitLock === 'object' && Object.keys(comicOpts.chapterOutfitLock).length)
-        ? comicOpts.chapterOutfitLock : nnbHeroOutfitMemory(st);
+    const outfitLockSrc = nnbOutfitMapWithPost(st, (comicOpts?.chapterOutfitLock && typeof comicOpts.chapterOutfitLock === 'object' && Object.keys(comicOpts.chapterOutfitLock).length)
+        ? comicOpts.chapterOutfitLock : nnbHeroOutfitMemory(st), rawTargetMes);
     // одиночная сцена, а в самом посте одежду снимают или меняют («стягивает с него кардиган»): одежду героев берём из текста, не из памяти
     const singleClothesChange = !comicOpts?.enabled && NNB_CLOTHES_CHANGE_RU_RE.test(String(fullTargetText || ''));
     const outfitLockEntries = singleClothesChange ? [] : Object.entries(outfitLockSrc || {}).filter(([, v]) => v).map(([k, v]) => `• ${k}: ${v}`);
@@ -10810,6 +10955,13 @@ async function nnbPreparePageCast(st, mesId, comicOpts, cast, firstPanelRaw) {
         }
     } catch (e) { /* ignore */ }
     const reg = nnbBuildPageCast(st, cast, firstPanelRaw || '', outfitMap, sync.cats);
+    for (const h of reg) {
+        const w = !h.altOf && !nnbIsHeroineName(h.name) ? sync.worn[String(h.name).toLowerCase().replace(/ё/g, 'е')] : null;
+        if (!w) continue;
+        const next = nnbOutfitWithPost(h.outfit, w);
+        if (next !== h.outfit) logImageDiag(`👔 «${h.name}» одет по тексту поста`, `«${h.outfit || 'в карточке и памяти пусто'}» → «${next}»`);
+        h.outfit = next;
+    }
     // Текст этой страницы сам меняет одежду (снял, переоделся, надел) — значит, одежду не фиксируем, а запоминаем новую
     let clothesChange = NNB_CLOTHES_CHANGE_RU_RE.test(String(comicOpts?.chunkText || ''));
     // Кто именно раздевается/переодевается: герои, названные в предложении со сменой одежды (или в предыдущем, если там «он/она»).
@@ -11848,7 +12000,8 @@ function nnbUpgradeOutfitColors(st, name, text) {
         const nounOf = x => { for (const re of Object.values(NNB_CLOTH_CATS)) { const m = String(x).match(re); if (m) return m[0].toLowerCase(); } return ''; };
         const noun = nounOf(item);
         const better = noun ? seen.find(sv => colorRe.test(sv) && nounOf(sv) === noun) : null;
-        if (better) { changed = true; return better; }
+        const pm = item.match(/\b(\w+(?: \w+)? print|plaid|striped|polka dot)\b/i);
+        if (better) { changed = true; return pm ? nnbAddPrint(better, pm[1]) : better; }
         return item;
     });
     if (changed) mem.en = upd.join(', ');
@@ -11882,7 +12035,13 @@ function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null, full 
     }
     let parts = String(text || '').split(/\s*,\s*/).filter(Boolean);
     if (Array.isArray(removed) && removed.length) parts = parts.filter(t => !isRemovedTok(t));
-    const lockToks = nnbOutfitTokens(outfit).filter(t => !isRemovedTok(t));
+    const lockToks = nnbOutfitTokens(outfit).filter(t => !isRemovedTok(t)).map(l => {
+        // в посте «толстовка со скелетом» без цвета, а в кадре «black hoodie»: берём вещь кадра и дописываем рисунок
+        const pm = l.match(/\b(\w+(?: \w+)? print|plaid|striped|polka dot)\b/i);
+        if (!pm || NNB_CLOTH_COLOR_RE.test(l)) return l;
+        const inFrame = parts.find(t => nnbSameCloth(t, l) && NNB_CLOTH_COLOR_RE.test(t) && !NNB_CLOTH_ACTION_RE.test(t));
+        return inFrame ? nnbAddPrint(inFrame.trim(), pm[1]) : l;
+    });
     if (!lockToks.length) return String(text || '');
     const joined = parts.join(', ');
     if (/\b(nude|naked|completely nude|undressing|topless|bottomless|towel only)\b/i.test(joined)) return joined;
@@ -11894,6 +12053,8 @@ function nnbApplyOutfitLock(text, outfit, postCats = null, removed = null, full 
         if (!cat) return true;
         if (lockToks.some(l => low(l) === low(t) || low(t).includes(low(l)) || low(l).includes(low(t)))) return true;
         if (lockCats.has(cat)) return false;
+        // в посте герой в толстовке, а модель добавила водолазку или рубашку: их в тексте нет (футболка под толстовкой допустима)
+        if (cat === 'top' && postCats && postCats.has('outer') && !postCats.has('top') && lockToks.some(l => /\b(hoodie|sweatshirt)\b/i.test(l)) && !/\bt-shirt\b/i.test(t)) return false;
         if (cat === 'dress' && (lockCats.has('top') || lockCats.has('bottom'))) return false;
         if ((cat === 'top' || cat === 'bottom') && lockCats.has('dress')) return false;
         // аксессуар/обувь, которых нет в памяти, — выдумка модели (канонный галстук и т.п.), если только их нет в тексте поста
@@ -18264,7 +18425,8 @@ function onMessageReceivedThink() {
     if (!s.enabled || !st || busy) return;
     const len = ctx().chat.length;
     if (st.lastThinkAt > len) st.lastThinkAt = len; // сообщения удаляли
-    if (s.autoThink !== false && !nnbImagesOnly() && len - st.lastThinkAt >= (Number(s.interval) || 12)) {
+    if (st.thinkFail && Number(st.thinkFail.retryAt) > len + 12) st.thinkFail.retryAt = len + 2; // сообщения удаляли
+    if (s.autoThink !== false && !nnbImagesOnly() && len - st.lastThinkAt >= (Number(s.interval) || 12) && len >= (Number(st.thinkFail?.retryAt) || 0)) {
         setTimeout(() => think(false), 800);
     }
 }
@@ -19758,7 +19920,11 @@ function setStatus(text) {
     }
     const len = ctx().chat?.length ?? 0;
     const left = Math.max(0, (Number(s.interval) || 12) - (len - st.lastThinkAt));
-    $('.nnb-status').text(s.enabled ? `До размышления: ${left} сообщ.` : 'Выключено');
+    let line = s.enabled ? `До размышления: ${left} сообщ.` : 'Выключено';
+    if (s.enabled && nnbImagesOnly()) line = 'Режим «Только картинки»: сюжет не записывается';
+    else if (s.enabled && s.autoThink === false) line = 'Фоновое размышление выключено: только по кнопке 🪶';
+    else if (s.enabled && st.thinkFail) line = `⚠ Не записалось: ${st.thinkFail.why}. Повтор через ${Math.max(1, Number(st.thinkFail.retryAt) - len, left)} сообщ. или кнопкой 🪶`;
+    $('.nnb-status').text(line);
 }
 
 // ===== 🎬 Режиссёр-шоураннер: 10 коротких идей из колоды → выбранная идея расписывается в серию по промпту игрока; хребет истории — на чат =====
@@ -21229,7 +21395,7 @@ async function nnbNpcGenerateLooks(st, n, occasion = '') {
 Character: ${n.name}. ${cut(n.card, 900)}
 ${n.appearanceEn ? `Looks (keep them; do not change hair, eyes, build): ${cut(n.appearanceEn, 300)}\n` : ''}${n.status ? `Right now: ${cut(n.status, 200)}\n` : ''}${when ? `When and where: ${when}\n` : ''}${occasion
         ? `PLAYER'S REQUEST (the main requirement; the character's job, age and money must not stop it): «${occasion}».
-It may be an occasion, a style, a subculture, a costume or a garment (Russian slang: «нефор / неформал» = alternative subculture look — punk, goth, emo, grunge, metal; «косплей» = costume of a character). If it names a style, costume or garment, ALL 5 outfits must clearly be exactly that — a reader must recognise it at first glance; do not water it down into the character's everyday clothes.
+It may be an occasion, a style, a subculture, a costume or a garment (Russian slang: «нефор / неформал» = alternative subculture look — punk, goth, emo, grunge, metal; «косплей» = costume of a character). If it names a style, costume or garment, or a costume holiday / themed party (Halloween, carnival, masquerade: then every outfit is a real costume with its headwear, props and make-up, not ordinary clothes in seasonal colours), ALL 5 outfits must clearly be exactly that — a reader must recognise it at first glance; do not water it down into the character's everyday clothes.
 At the same time every look must be ${n.name}'s OWN take on the request: their personality, temperament, interests and taste from the character description above decide which version of it they would choose — the pieces, colours, fit and details (e.g. a shy bookish person picks a quieter, layered, softer version with a personal detail; a loud extrovert picks the boldest, most eye-catching one; a neat perfectionist picks a tidy, coordinated one). A reader who knows ${n.name} should recognise both the request and the character in every look.
 ${avoid.length ? `Don't repeat: ${avoid.join(', ')}.\n` : ''}Suggest 5 different variations of the player's request for ${n.name} (vary cut, pieces, colours and accessories), suited to the weather. ${names.user} is the player; this is not her outfit.`
         : `Occasion: the next scene where this character appears (work it out from the character and the moment).
